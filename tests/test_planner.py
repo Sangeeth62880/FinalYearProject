@@ -392,3 +392,15 @@ def test_script_needs_a_model(script, monkeypatch, capsys):
     monkeypatch.delenv("ASSISTANT_MODEL")
     assert script["main"]() == 2
     assert "ASSISTANT_MODEL" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("replies", "no_reply"), [
+    ([requests.ReadTimeout()], "timeout"),
+    ([requests.ConnectTimeout()], "connection"),
+    ([requests.ConnectionError()], "connection"),
+    ([reply("no"), requests.ConnectionError()], "connection"),
+    ([reply("no"), reply("no")], None),
+    ([reply(CALL)], None),
+])
+def test_stats_say_why_there_was_no_reply(plan_with, replies, no_reply):
+    assert plan_with(*replies)[1].last_stats.no_reply == no_reply

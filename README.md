@@ -3,8 +3,8 @@
 An offline personal assistant for Linux laptops, built around a small local LLM. The model only
 proposes tool calls; plain code verifies and executes them.
 
-Status: Phase 8 (verifier, executor, loop and CLI). The assistant works from a request to an answer with
-a local Ollama model; the `e2e` stage of `run_eval` does not work yet.
+Status: Phase 9 (end-to-end eval). The assistant works from a request to an answer with a local Ollama
+model, and the `e2e` stage of `run_eval` measures it with that model.
 See [AGENTS.md](AGENTS.md) for the full design, contracts and configuration variables.
 
 ## Commands

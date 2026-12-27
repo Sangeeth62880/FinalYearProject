@@ -12,7 +12,7 @@ import math
 import time
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import requests
 from jsonschema import Draft202012Validator
@@ -43,6 +43,8 @@ class PlannerStats:
     latency: float  # Seconds, all attempts together.
     prompt_eval_count: int | None  # Prompt tokens reported by Ollama, with its chat template.
     estimated_tokens: int  # Context.token_count, without the chat template.
+    # Why there was no reply at all, if so. "timeout" is a server that was reached but too slow.
+    no_reply: Literal["timeout", "connection"] | None = None
 
 
 class Planner(Protocol):
@@ -115,7 +117,7 @@ class OllamaPlanner:
         """
         self.last_stats = None
         body = self._body(context)
-        plan, prompt_tokens, attempts = None, None, 0
+        plan, prompt_tokens, attempts, no_reply = None, None, 0, None
         start = time.perf_counter()
         while plan is None and attempts < MAX_ATTEMPTS:
             attempts += 1
@@ -129,6 +131,7 @@ class OllamaPlanner:
                 # The message of the exception is left out, as the URL can hold a password.
                 logger.warning("planner attempt %d: no reply from Ollama (%s)",
                                attempts, type(exc).__name__)
+                no_reply = "timeout" if isinstance(exc, requests.ReadTimeout) else "connection"
                 break
         self.last_stats = PlannerStats(
             attempts=attempts,
@@ -136,6 +139,7 @@ class OllamaPlanner:
             latency=time.perf_counter() - start,
             prompt_eval_count=prompt_tokens,
             estimated_tokens=context.token_count,
+            no_reply=no_reply,
         )
         # Ollama gives no count if it refused the prompt.
         self._warn_if_nearly_full(prompt_tokens or context.token_count)

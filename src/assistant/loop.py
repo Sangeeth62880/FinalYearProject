@@ -24,7 +24,9 @@ from assistant.context.assembler import (
 )
 from assistant.context.file_retrieval import (
     DEFAULT_K,
+    DEFAULT_RETRIEVAL,
     FileIndex,
+    RetrievalConfig,
     candidate_files,
     mentions,
     named_paths,
@@ -80,6 +82,7 @@ class Deps:
     planner: Planner
     record_episodes: bool = True
     tool_mode: ToolMode = "retrieved"  # "all_tools" shows every tool, without ranking.
+    retrieval: RetrievalConfig = DEFAULT_RETRIEVAL  # For the candidates, not for find_files.
 
 
 @dataclass(frozen=True)
@@ -151,9 +154,8 @@ class _Run:
         self.aliases = AliasMap(deps.config.roots)
         self.aliases.register_all(deps.config.roots)
         self.memories = _memories(request, deps)
-        retrieval = _prefer_references(
-            request, candidate_files(request, deps.index, k=DEFAULT_K), self.memories
-        )
+        ranked = candidate_files(request, deps.index, k=DEFAULT_K, config=deps.retrieval)
+        retrieval = _prefer_references(request, ranked, self.memories)
         self.candidates = retrieval.candidates
         # The files that a label can stand for. Labels are of real files, so links are followed.
         self.tied = tuple(dict.fromkeys(map(_real, retrieval.tied)))

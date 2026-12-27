@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import shutil
 import subprocess
 from dataclasses import replace
@@ -9,7 +10,7 @@ import pytest
 import requests
 
 from assistant.config import Config
-from assistant.context.file_retrieval import FileIndex
+from assistant.context.file_retrieval import DEFAULT_RETRIEVAL, FileIndex
 from assistant.context.memory import JsonlMemoryStore
 from assistant.loop import MAX_ASKED_FILES, MAX_PLAN_DEPTH, Deps, run
 from assistant.planner import FakePlanner, OllamaPlanner, PlannerStats
@@ -663,3 +664,14 @@ def test_a_file_name_that_is_not_text(start, home):
     assert outputs(result) == [(True, "would open: File 1 (zebra ??.txt)")]
     assert result.message == f"It is {home}/zebra \udcff\x1b.txt \ud800."
     assert json.dumps(start.prompts)
+
+
+@pytest.mark.parametrize(("weight", "best"), [(0.0, "budget_holiday.csv"),
+                                               (0.5, "budget_household.csv")])
+def test_the_retrieval_settings_are_used_for_the_candidates(start, home, weight, best):
+    for path in home.rglob("*"):
+        os.utime(path, (0, 0))
+    os.utime(home / "docs" / "budget_household.csv")
+    start("show the latest budget", final(),
+          retrieval=replace(DEFAULT_RETRIEVAL, recency_weight=weight))
+    assert f"File 1 ({best})" in start.prompts[0]
