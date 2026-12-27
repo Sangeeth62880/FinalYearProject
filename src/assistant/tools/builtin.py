@@ -10,12 +10,13 @@ import io
 import logging
 import os
 import subprocess
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
 from assistant.config import Config
-from assistant.paths import ensure_inside_roots, is_hidden
+from assistant.context.file_retrieval import FileIndex, search_files
+from assistant.paths import ensure_inside_roots, is_visible
 from assistant.types import ToolResult, ToolSpec
 
 LIST_LIMIT = 30
@@ -46,33 +47,25 @@ def list_files(path: str | Path, *, config: Config) -> ToolResult:
     except OSError as exc:
         return _os_failure("Cannot list the folder", exc)
     # Broken links and special files such as pipes are neither, so they are left out.
-    visible = [child for child in children if _is_visible(child, config.roots)]
+    visible = [child for child in children if is_visible(child, config.roots)]
     folders = sorted((c for c in visible if os.path.isdir(c)), key=_by_name)
     files = sorted((c for c in visible if os.path.isfile(c)), key=_by_name)
     return _path_list(folders + files, LIST_LIMIT, empty=NOTHING_TO_LIST)
 
 
 def find_files(query: str, folder: str | Path | None = None, *, config: Config) -> ToolResult:
-    """Find visible files where every query word is in the file name or a parent folder name."""
-    if folder is None:
-        starts = config.roots
-    else:
-        start = ensure_inside_roots(folder, config.roots)
-        problem = _folder_problem(start)
+    """Find visible files by name and parent folder names, best match first.
+
+    Files that match every query word leave out the rest. If there are none, partial matches are
+    returned.
+    """
+    if folder is not None:
+        folder = ensure_inside_roots(folder, config.roots)
+        problem = _folder_problem(folder)
         if problem:
             return ToolResult(ok=False, output=problem)
-        starts = (start,)
-    words = query.casefold().split()
-    if not words:
-        return ToolResult(ok=True, output=NO_MATCH)
-    # A set, because one root can be inside another.
-    matches = {
-        file
-        for start in starts
-        for file in _walk_files(start, config.roots)
-        if _matches(file, words, config.roots) and _is_visible(file, config.roots)
-    }
-    found = sorted((file for file in matches if os.path.isfile(file)), key=_by_name)
+    # Indexed on every call, so that changes since the last one are seen.
+    found = search_files(query, FileIndex(config.roots, folder))
     return _path_list(found, FIND_LIMIT, empty=NO_MATCH)
 
 
@@ -157,33 +150,6 @@ def _path_list(paths: list[Path], limit: int, empty: str) -> ToolResult:
     )
 
 
-def _is_visible(path: Path, roots: Iterable[Path]) -> bool:
-    try:
-        return not is_hidden(path, roots)
-    except PermissionError as exc:
-        logger.debug("skipped: %s", exc)
-        return False
-
-
-def _walk_files(start: Path, roots: tuple[Path, ...]) -> Iterator[Path]:
-    """Yield the files below `start`, without entering hidden folders or following folder links."""
-    for current, folder_names, file_names in os.walk(start, onerror=_log_walk_error):
-        folder = Path(current)
-        folder_names[:] = [name for name in folder_names if _is_visible(folder / name, roots)]
-        yield from (folder / name for name in file_names)
-
-
-def _log_walk_error(exc: OSError) -> None:
-    logger.warning("cannot search a folder: %s", exc)
-
-
-def _matches(file: Path, words: list[str], roots: tuple[Path, ...]) -> bool:
-    # With nested roots the outermost one applies, so no parent folder name is missed.
-    root = min((r for r in roots if file.is_relative_to(r)), key=lambda r: len(r.parts))
-    names = [part.casefold() for part in file.relative_to(root).parts]
-    return all(any(word in name for name in names) for word in words)
-
-
 def _read_text(file: Path, max_chars: int) -> str | None:
     """Return at most `max_chars` characters, or None if the file looks binary."""
     with file.open("rb") as raw:
@@ -229,7 +195,7 @@ FIND_FILES = ToolSpec(
     ),
     parameters=_parameters(
         {
-            "query": {"type": "string", "description": "Words that must all match."},
+            "query": {"type": "string", "description": "Words from the file or folder names."},
             "folder": {
                 "type": "string",
                 "description": "Search only below this folder; leave out to search everywhere.",
