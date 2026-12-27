@@ -1,0 +1,4 @@
+2026-02-11 18:02:14 INFO  started, 48 images found
+2026-02-11 18:02:15 ERROR IMG_0193.jpg: no date in the metadata, skipped
+2026-02-11 18:02:15 ERROR IMG_0207.jpg: permission denied
+2026-02-11 18:02:17 INFO  finished, 46 renamed, 2 failed

@@ -1,0 +1,5 @@
+foo - open tasks
+[ ] read the date from HEIC images
+[ ] add a --dry-run flag
+[ ] handle pictures without a date
+[x] keep the original file extension

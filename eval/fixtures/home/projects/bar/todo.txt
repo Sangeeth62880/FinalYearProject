@@ -1,0 +1,5 @@
+bar - open tasks
+- replace the cracked rain cover
+- draw humidity as a second line in the chart
+- warn when no reading arrives for an hour
+- write tests for the CSV reader
