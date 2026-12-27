@@ -22,6 +22,7 @@ from assistant.context.assembler import (
     PathLeakError,
     build_context,
 )
+from assistant.context.content_search import ContentIndex
 from assistant.context.file_retrieval import (
     DEFAULT_K,
     DEFAULT_RETRIEVAL,
@@ -36,7 +37,7 @@ from assistant.context.tool_retrieval import select_tools
 from assistant.executor import execute
 from assistant.paths import is_visible
 from assistant.planner import PLANNER_ERROR, Planner, PlannerStats
-from assistant.tools.registry import Registry
+from assistant.tools.registry import Registry, build_registry
 from assistant.types import (
     Context,
     FileCandidate,
@@ -73,7 +74,11 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Deps:
-    """What a run needs. `index` is searched as it is; refresh it first if the files changed."""
+    """What a run needs. `index` is searched as it is; refresh it first if the files changed.
+
+    The same goes for `content`. Without it, files are found by name only. The registry must be built
+    with the same one, as the loop does not trust its find_files to settle a tie if there is one.
+    """
 
     config: Config
     registry: Registry
@@ -83,6 +88,7 @@ class Deps:
     record_episodes: bool = True
     tool_mode: ToolMode = "retrieved"  # "all_tools" shows every tool, without ranking.
     retrieval: RetrievalConfig = DEFAULT_RETRIEVAL  # For the candidates, not for find_files.
+    content: ContentIndex | None = None
 
 
 @dataclass(frozen=True)
@@ -154,8 +160,12 @@ class _Run:
         self.aliases = AliasMap(deps.config.roots)
         self.aliases.register_all(deps.config.roots)
         self.memories = _memories(request, deps)
-        ranked = candidate_files(request, deps.index, k=DEFAULT_K, config=deps.retrieval)
-        retrieval = _prefer_references(request, ranked, self.memories)
+        references = _references(request, self.memories)
+        ranked = candidate_files(
+            request, deps.index, k=DEFAULT_K, config=deps.retrieval, content=deps.content,
+            always=references,  # For their snippets.
+        )
+        retrieval = _prefer(references, ranked)
         self.candidates = retrieval.candidates
         # The files that a label can stand for. Labels are of real files, so links are followed.
         self.tied = tuple(dict.fromkeys(map(_real, retrieval.tied)))
@@ -273,6 +283,20 @@ class _Run:
         if len(found) == 1:
             self.meant |= found
 
+    def _single_out_found(self, call: ToolCall, result: ToolResult) -> None:
+        """Allow a tied file if a search by name finds only that one.
+
+        The text of files never settles a tie. The text of the others may be unknown, and the
+        planner could search for words that are in only one of them but not in the request.
+        """
+        if len(self.tied) < 2:
+            return
+        if self.deps.content is not None:
+            result = execute(call, build_registry(self.deps.config))  # The same, but by name only.
+        # Of a list that was cut, nobody knows which other tied files were in it.
+        if result.ok and not result.truncated:
+            self._single_out({_real(path) for path in result.paths})
+
     def _already_done(self, call: ToolCall) -> ToolResult:
         if call in self.repeated:
             raise _Ended("error", REPEATED)
@@ -280,9 +304,8 @@ class _Run:
         return ToolResult(ok=True, output=ALREADY_DONE)
 
     def _learn_from(self, call: ToolCall, result: ToolResult) -> None:
-        # Of a list that was cut, nobody knows which other tied files were in it.
-        if call.tool == "find_files" and not result.truncated:
-            self._single_out({_real(path) for path in result.paths})
+        if call.tool == "find_files":
+            self._single_out_found(call, result)
         dry_run = call.tool == "open_file" and self.deps.config.allow_open is not True
         if self.deps.record_episodes and call.tool in EPISODE_TOOLS and not dry_run:
             try:
@@ -345,21 +368,27 @@ def _memories(request: str, deps: Deps) -> list[Memory]:
     return [m for m in memories if m.path is None or is_visible(m.path, roots)]
 
 
-def _prefer_references(
-    request: str, retrieval: FileRetrieval, memories: Sequence[Memory]
-) -> FileRetrieval:
-    """Put the files first that the user has given a name used in `request`. Then nothing is tied."""
+def _references(request: str, memories: Sequence[Memory]) -> list[Path]:
+    """Return the files that the user has given a name used in `request`, the best name first."""
     named = [
         memory for memory in memories
         if memory.kind == "reference" and memory.path is not None and os.path.isfile(memory.path)
         and mentions(request, memory.key)
     ]
-    if not named:
+    # "my old resume" says more than "resume".
+    return list(dict.fromkeys(_real(m.path) for m in sorted(named, key=lambda m: -len(m.key))))
+
+
+def _prefer(paths: Sequence[Path], retrieval: FileRetrieval) -> FileRetrieval:
+    """Put the files that the user has a name for first. Then nothing is tied."""
+    if not paths:
         return retrieval
     best_score = retrieval.candidates[0].score if retrieval.candidates else 0.0
-    # "my old resume" says more than "resume".
-    paths = dict.fromkeys(_real(m.path) for m in sorted(named, key=lambda m: -len(m.key)))
-    first = [FileCandidate(path, False, best_score, path.stat().st_mtime) for path in paths]
+    snippets = {_real(c.path): c.snippet for c in retrieval.candidates if c.snippet}
+    first = [
+        FileCandidate(path, False, best_score, path.stat().st_mtime, snippets.get(path))
+        for path in paths
+    ]
     others = [c for c in retrieval.candidates if _real(c.path) not in paths]
     return FileRetrieval(candidates=tuple([*first, *others][:DEFAULT_K]), tied=())
 

@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 
 from assistant.config import Config
+from assistant.context.content_search import ContentIndex
 from assistant.context.file_retrieval import FileIndex, search_files
 from assistant.paths import ensure_inside_roots, is_visible
 from assistant.types import ToolResult, ToolSpec
@@ -53,19 +54,26 @@ def list_files(path: str | Path, *, config: Config) -> ToolResult:
     return _path_list(folders + files, LIST_LIMIT, empty=NOTHING_TO_LIST)
 
 
-def find_files(query: str, folder: str | Path | None = None, *, config: Config) -> ToolResult:
-    """Find visible files by name and parent folder names, best match first.
+def find_files(
+    query: str,
+    folder: str | Path | None = None,
+    *,
+    config: Config,
+    content: ContentIndex | None = None,
+) -> ToolResult:
+    """Find visible files by name and parent folder names, and with `content` by their text.
 
-    Files that match every query word leave out the rest. If there are none, partial matches are
-    returned.
+    The best match comes first. Files that match every query word leave out the rest. If there are
+    none, partial matches are returned.
     """
     if folder is not None:
         folder = ensure_inside_roots(folder, config.roots)
         problem = _folder_problem(folder)
         if problem:
             return ToolResult(ok=False, output=problem)
-    # Indexed on every call, so that changes since the last one are seen.
-    found = search_files(query, FileIndex(config.roots, folder))
+    # Indexed on every call, so that changes since the last one are seen. The content index is not
+    # updated, as that can take long. It leaves out files that have changed.
+    found = search_files(query, FileIndex(config.roots, folder), content=content)
     return _path_list(found, FIND_LIMIT, empty=NO_MATCH)
 
 
@@ -112,11 +120,13 @@ def open_file(path: str | Path, *, config: Config) -> ToolResult:
     return ToolResult(ok=True, output=f"opening: {target}", paths=(target,))
 
 
-def builtin_tools(config: Config) -> list[tuple[ToolSpec, Callable[..., ToolResult]]]:
-    """Return each built-in spec with its function bound to `config`."""
+def builtin_tools(
+    config: Config, content: ContentIndex | None = None
+) -> list[tuple[ToolSpec, Callable[..., ToolResult]]]:
+    """Return each built-in spec with its function bound to `config`, and find_files to `content`."""
     return [
         (LIST_FILES, partial(list_files, config=config)),
-        (FIND_FILES, partial(find_files, config=config)),
+        (FIND_FILES, partial(find_files, config=config, content=content)),
         (READ_FILE, partial(read_file, config=config)),
         (OPEN_FILE, partial(open_file, config=config)),
     ]

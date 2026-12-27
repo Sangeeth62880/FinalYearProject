@@ -155,6 +155,21 @@ def test_a_request_still_works_when_nothing_can_be_remembered(home, plan, monkey
     assert not (home / "data").exists()
 
 
+def test_a_memory_file_that_is_a_link(home, plan, tmp_path, monkeypatch, capsys, caplog):
+    """--remember says why it failed, and a request works without remembering anything."""
+    other, data = tmp_path / "other.txt", tmp_path / "linked"
+    other.write_bytes(b"mine")
+    data.mkdir()
+    (data / "memories.jsonl").symlink_to(other)
+    monkeypatch.setenv("ASSISTANT_DATA_DIR", str(data))
+    assert cli.main(["--remember", "key", "text"]) == 2
+    assert "Not remembered: the memory store is a link" in capsys.readouterr().err
+    plan(call("read_file", path="File 1"), final("Done."))
+    assert cli.main(["read my notes"]) == 0
+    assert "the episode was not remembered: the memory store is a link" in caplog.text
+    assert other.read_bytes() == b"mine"
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "ascii"])
 def test_text_that_cannot_be_printed_does_not_crash(home, encoding):
     code = (

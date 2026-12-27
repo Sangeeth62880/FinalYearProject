@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 from assistant.config import Config
+from assistant.context.content_search import ContentIndex
 from assistant.tools.builtin import builtin_tools
 from assistant.types import ToolResult, ToolSpec
 
@@ -41,10 +42,10 @@ class Registry:
         return [_describe(error) for error in Draft202012Validator(spec.parameters).iter_errors(args)]
 
 
-def build_registry(config: Config) -> Registry:
-    """Create a registry with the four built-in tools."""
+def build_registry(config: Config, content: ContentIndex | None = None) -> Registry:
+    """Create a registry with the four built-in tools. `content` is for find_files."""
     registry = Registry()
-    for spec, func in builtin_tools(config):
+    for spec, func in builtin_tools(config, content):
         registry.register(spec, func)
     return registry
 

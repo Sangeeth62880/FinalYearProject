@@ -4,6 +4,9 @@ Run `python eval/run_eval.py --stage file_recall`, or `--stage tool_recall`. It 
 every miss, and writes them to eval/results/.
 
 `ASSISTANT_MODEL=... python eval/run_eval.py --stage e2e` runs the whole assistant with a real model.
+
+Files are found by name only, as in the baselines of Phase 3 and 9. `--content on` adds the search in
+their text, and `--content off` is the same as the default, but saved separately for a comparison.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from typing import Any
 import requests
 
 from assistant.config import DEFAULT_NUM_CTX, Config, ConfigError
+from assistant.context.content_search import ContentIndex, open_content_index
 from assistant.context.file_retrieval import (
     DEFAULT_RETRIEVAL,
     FileIndex,
@@ -56,6 +60,8 @@ TOOL_CUTOFFS = (1, 2, 3)
 NOT_APPLICABLE = "not applicable"
 # Git does not preserve modification times, so the recency boost would be random here.
 FILE_RECALL_CONFIG = replace(DEFAULT_RETRIEVAL, recency_weight=0.0)
+# The .pdf files in the fixtures are plain text. The assistant itself does not index .pdf files.
+EVAL_SUFFIXES = (".pdf",)
 
 
 def _dummy_tool(
@@ -169,9 +175,40 @@ def copy_memories(home: Path, target: Path, source: Path = FIXTURE_MEMORIES) -> 
     target.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
 
 
-def file_outcome(item: dict, index: FileIndex, home: Path, config: RetrievalConfig) -> FileOutcome:
+def content_index(home: Path, data_dir: Path) -> ContentIndex:
+    """Index the text of the files in `home`, with the database in `data_dir`, a temporary folder.
+
+    Raises RuntimeError if that fails, so that no run by name only is saved as one with content.
+    """
+    index = open_content_index(
+        Config.from_env({"ASSISTANT_ROOTS": str(home), "ASSISTANT_DATA_DIR": str(data_dir)}),
+        EVAL_SUFFIXES,
+    )
+    if index is None:
+        raise RuntimeError("the content search does not work here")
+    return index
+
+
+def _setting(content: bool | None) -> str:
+    """Return the part of a file name for --content. There is none if it was not given."""
+    return "" if content is None else f"_content-{_on_off(content)}"
+
+
+def _on_off(content: bool | None) -> str:
+    return "on" if content else "off"
+
+
+def file_outcome(
+    item: dict,
+    index: FileIndex,
+    home: Path,
+    config: RetrievalConfig,
+    content: ContentIndex | None = None,
+) -> FileOutcome:
     """Rank the files for one request and compare them with its label."""
-    retrieval = candidate_files(item["request"], index, k=max(CUTOFFS), config=config)
+    retrieval = candidate_files(
+        item["request"], index, k=max(CUTOFFS), config=config, content=content
+    )
     ranked = [(_relative(c.path, home), c.score) for c in retrieval.candidates]
     paths = [path for path, _ in ranked]
     expected = item["expected_files"]
@@ -208,24 +245,33 @@ def run_file_recall(
     home: Path = FIXTURE_HOME,
     results_dir: Path = RESULTS_DIR,
     config: RetrievalConfig = FILE_RECALL_CONFIG,
+    content: bool | None = None,
 ) -> None:
-    """Score file retrieval on the requests with expected files. Print and save the results."""
+    """Score file retrieval on the requests with expected files. Print and save the results.
+
+    `content` is whether to search in the text of the files too. None is the same as False, but the
+    results do not mention it.
+    """
     home = home.resolve()
     index = FileIndex([home])
     items = [item for item in load_items(requests_file, split) if item["expected_files"]]
-    outcomes = [file_outcome(item, index, home, config) for item in items]
+    with tempfile.TemporaryDirectory(prefix="assistant-eval-") as folder:
+        text_index = content_index(home, Path(folder)) if content else None
+        outcomes = [file_outcome(item, index, home, config, text_index) for item in items]
     summary = file_recall_summary(outcomes)
-    print(f"file_recall, split {split}, {len(outcomes)} requests with expected files\n")
+    print(f"file_recall, split {split}, content {_on_off(content)}, "
+          f"{len(outcomes)} requests with expected files\n")
     print(_format_summary(summary))
     print(_format_details(outcomes))
     report = {
         "stage": "file_recall",
         "split": split,
+        **({} if content is None else {"content": content}),
         "config": asdict(config),
         "summary": summary,
         "requests": [asdict(outcome) for outcome in outcomes],
     }
-    _save(report, results_dir / f"file_recall_{split}.json")
+    _save(report, results_dir / f"file_recall_{split}{_setting(content)}.json")
 
 
 def tool_outcome(item: dict, tools: Sequence[ToolSpec]) -> ToolOutcome:
@@ -292,7 +338,7 @@ def run_tool_recall(
 
 MODES = ("retrieved", "all_tools")
 DEFAULT_REPEATS = 3
-E2E_PHASE = 9  # For the rows in EXPERIMENTS.md.
+NAME_ONLY_PHASE, CONTENT_PHASE = 9, 10  # For the rows in EXPERIMENTS.md.
 OPENING_TOOLS = frozenset({"read_file", "open_file"})
 NOT_AVAILABLE = "not available in this eval"
 ROOT = "[root folder]"  # In text. As a path it is ".".
@@ -664,6 +710,7 @@ class E2eOptions:
     memory: bool
     num_ctx: int
     subset: bool  # Whether only some of the requests of the split are used.
+    content: bool | None = None  # Whether to search in the text of files. None: not given, so no.
 
     @property
     def has_default_num_ctx(self) -> bool:
@@ -681,6 +728,7 @@ class E2eOptions:
             f"e2e_{self.mode}_{model}_{self.split}",
             f"_extra{self.extra_tools}" if self.extra_tools else "",
             "" if self.memory else "_no-memory",
+            _setting(self.content),
             "" if self.has_default_num_ctx else f"_ctx{self.num_ctx}",
             "" if self.repeats == DEFAULT_REPEATS else f"_repeats{self.repeats}",
             "_subset" if self.subset else "",
@@ -697,12 +745,16 @@ def run_e2e(
     limit: int | None = None,
     ids: Collection[str] = (),
     memory: bool = True,
+    content: bool | None = None,
     planner: Planner | None = None,
     requests_file: Path = REQUESTS_FILE,
     results_dir: Path = RESULTS_DIR,
     experiments_file: Path = EXPERIMENTS_FILE,
 ) -> int:
     """Run the whole assistant on the requests and score it. Returns the exit code.
+
+    `content` is whether to search in the text of the files too. None is the same as False, but the
+    file name does not mention it, as in Phase 9.
 
     `planner` is for tests only. Without it the model in ASSISTANT_MODEL is used. The results are
     saved after every request, in a file marked as incomplete until the last one is done.
@@ -722,14 +774,14 @@ def run_e2e(
         return EXIT_USAGE
     planner = planner or OllamaPlanner(config)
     options = E2eOptions(
-        config.model, split, mode, extra_tools, repeats, memory, config.num_ctx, subset
+        config.model, split, mode, extra_tools, repeats, memory, config.num_ctx, subset, content
     )
     report = _e2e_report(options, config, server)
     unfinished = results_dir / options.file_name(complete=False)
     scores: list[Score] = []
     total = len(items) * repeats
     print(f"e2e, split {split}, {len(items)} requests x {repeats}, {config.model}, {mode}, "
-          f"{len(report['settings']['tools'])} tools\n", flush=True)
+          f"content {_on_off(content)}, {len(report['settings']['tools'])} tools\n", flush=True)
     try:
         for repeat in range(1, repeats + 1):
             for item in items:
@@ -866,15 +918,17 @@ def _run_item(
             "ASSISTANT_ALLOW_OPEN": "0",
         })
         executions: list[Execution] = []
+        content = content_index(home, data) if options.content else None
         deps = Deps(
             config=config,
-            registry=_eval_registry(config, options.extra_tools, executions),
+            registry=_eval_registry(config, options.extra_tools, executions, content),
             index=FileIndex(config.roots),
             memory=JsonlMemoryStore(data / "memories.jsonl", config.roots),
             planner=planner,
             record_episodes=False,
             tool_mode=options.mode,
             retrieval=FILE_RECALL_CONFIG,
+            content=content,
         )
         start = time.perf_counter()
         result = run(item["request"], deps, MAX_STEPS)
@@ -906,9 +960,11 @@ def _copy_home(home: Path) -> None:
         os.utime(path, (0, 0))
 
 
-def _eval_registry(config: Config, extra_tools: int, log: list[Execution]) -> Registry:
+def _eval_registry(
+    config: Config, extra_tools: int, log: list[Execution], content: ContentIndex | None = None
+) -> Registry:
     """Return the real tools and the first dummy tools. Every call that runs is added to `log`."""
-    real, registry = build_registry(config), Registry()
+    real, registry = build_registry(config, content), Registry()
     for spec in real.all():
         registry.register(spec, _recorded(*real.get(spec.name), log))
     for spec in DUMMY_TOOLS[:extra_tools]:
@@ -1089,11 +1145,13 @@ def _experiment_row(report: dict, options: E2eOptions) -> str:
         f"planner calls without a token count from Ollama: {_estimated(summary)}",
         f"planner calls that timed out: {summary['timeouts']}",
     )
+    stage = (f"e2e {options.split}, {requests_run} requests x {options.repeats}, recency off, "
+             f"content {_on_off(options.content)}")
     cells = (
         datetime.now().astimezone().date().isoformat(),
-        str(E2E_PHASE),
+        str(NAME_ONLY_PHASE if options.content is None else CONTENT_PHASE),
         f"{options.model}, {options.mode}, {len(settings['tools'])} tools, {memories}{num_ctx}",
-        f"e2e {options.split}, {requests_run} requests x {options.repeats}, recency off",
+        stage,
         f"outcome {_format_spread(overall['outcome'], _percent)} ({kinds}); {shares}; {amounts}",
         "; ".join(notes),
     )
@@ -1127,6 +1185,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--extra-tools", type=int, default=0, choices=range(len(DUMMY_TOOLS) + 1),
         help="how many dummy tools to add (tool_recall and e2e only)",
     )
+    parser.add_argument(
+        "--content", choices=("on", "off"),
+        help="whether to search in the text of files too, and save the results under a name that "
+             "says so (file_recall and e2e only; default: off)",
+    )
     e2e = parser.add_argument_group("e2e only")
     e2e.add_argument("--mode", choices=MODES, help="which tools to show (default: retrieved)")
     e2e.add_argument("--repeats", type=_positive, metavar="N",
@@ -1138,7 +1201,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.extra_tools and args.stage == "file_recall":
         parser.error("--extra-tools works only with --stage tool_recall or e2e")
+    if args.content and args.stage == "tool_recall":
+        parser.error("--content works only with --stage file_recall or e2e")
     options = {"extra_tools": args.extra_tools} if args.extra_tools else {}
+    if args.content:
+        options["content"] = args.content == "on"
     for name in ("mode", "repeats", "limit", "ids", "memory"):
         if (value := getattr(args, name)) is not None:
             options[name] = value

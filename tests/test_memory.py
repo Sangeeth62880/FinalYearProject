@@ -216,6 +216,80 @@ def test_a_store_that_cannot_be_used_does_not_show_its_path(store, file, tmp_pat
     assert str(tmp_path) not in str(caught.value) + caplog.text
 
 
+# Links and special files
+
+
+@pytest.fixture
+def other(tmp_path):
+    """A file of another program."""
+    other = tmp_path / "other" / "notes.jsonl"
+    other.parent.mkdir()
+    other.write_bytes(b"not yours, and without a newline at the end")
+    return other
+
+
+@pytest.mark.parametrize("link", ["symlink", "hard link", "symlink to our records", "dangling"])
+def test_nothing_is_written_through_a_link(store, file, root, other, link, caplog):
+    if link == "symlink to our records":
+        other.write_text(json.dumps(RECORD) + "\n", encoding="utf-8")
+    before = other.read_bytes()
+    file.parent.mkdir(parents=True)
+    if link == "hard link":
+        file.hardlink_to(other)
+    else:
+        file.symlink_to(other.with_name("missing") if link == "dangling" else other)
+    with pytest.raises(PermissionError, match="link or not a regular file") as caught:
+        store.add("Likes tea", "user", "preference", "tea")
+    assert str(root.parent) not in str(caught.value)
+    with pytest.raises(PermissionError, match="link or not a regular file"):
+        record_episode(store, "read_file", root / "notes.txt")
+    assert other.read_bytes() == before
+    assert os.listdir(other.parent) == [other.name]
+    assert file.is_symlink() == (link != "hard link")
+    # Reading changes nothing, so it still follows a symlink.
+    expected = ["tea"] if link == "symlink to our records" else []
+    assert [memory.key for memory in store.get_memories("tea", 3)] == expected
+
+
+@pytest.mark.parametrize("link", ["symlink", "hard link"])
+def test_a_link_that_appears_after_the_check_is_not_followed(
+    store, file, other, link, monkeypatch, tmp_path
+):
+    before, check = other.read_bytes(), store._writable_file
+
+    def replace_after_check():
+        checked = check()
+        file.parent.mkdir(parents=True)
+        file.symlink_to(other) if link == "symlink" else file.hardlink_to(other)
+        return checked
+
+    monkeypatch.setattr(store, "_writable_file", replace_after_check)
+    with pytest.raises(OSError, match="cannot write the memory store") as caught:
+        store.add("Likes tea", "user", "preference", "tea")
+    assert str(tmp_path) not in str(caught.value)
+    assert other.read_bytes() == before
+
+
+def test_a_pipe_does_not_block(store, file, caplog):
+    file.parent.mkdir(parents=True)
+    os.mkfifo(file)
+    assert store.get_memories("tea", 3) == []
+    assert "cannot read the memory store: Not a regular file" in caplog.text
+    with pytest.raises(PermissionError, match="not a regular file"):
+        store.add("Likes tea", "user", "preference", "tea")
+    assert file.is_fifo()
+
+
+def test_the_data_folder_can_be_a_link(root, tmp_path):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "data").symlink_to(tmp_path / "disk")
+    store = JsonlMemoryStore(tmp_path / "data" / "memories.jsonl", [root])
+    for key in ("tea", "coffee"):
+        store.add(f"Likes {key}", "user", "preference", key)
+    assert len(store.get_memories("tea coffee", 3)) == 2
+    assert (tmp_path / "disk" / "memories.jsonl").is_file()
+
+
 # Newest record per key
 
 

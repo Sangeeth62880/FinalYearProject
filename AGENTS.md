@@ -82,7 +82,7 @@ ToolSpec(name: str, description: str, examples: tuple[str, ...], parameters: dic
 ToolCall(tool: str, args: dict)
 ToolResult(ok: bool, output: str, truncated: bool = False, paths: tuple[Path, ...] = ())
 Observation(ok: bool, output: str, truncated: bool = False)
-FileCandidate(path: Path, is_dir: bool, score: float, mtime: float)
+FileCandidate(path: Path, is_dir: bool, score: float, mtime: float, snippet: str | None = None)
 FileRetrieval(candidates: tuple[FileCandidate, ...], tied: tuple[Path, ...])
 Memory(id: str, kind: "preference" | "reference" | "episode", key: str, text: str,
        path: Path | None, source: str, created_at: str, trust: str = "untrusted")
@@ -118,7 +118,7 @@ Never put a `ToolResult` in a prompt. `Step.call` keeps the labels the model use
 
 ### Ambiguity
 
-- `FileRetrieval.tied` lists the files whose score is within the tie margin of the best one
+- `FileRetrieval.tied` lists the files whose name score is within the tie margin of the best one
   (empty if there is a clear winner).
 - If the planner calls `read_file` or `open_file` on a file in `tied`, the loop does not execute it.
   It ends with a question listing the tied files. Code decides this, not the model.
@@ -135,7 +135,8 @@ Never put a `ToolResult` in a prompt. `Step.call` keeps the labels the model use
 
 1. Rules
 2. Tools (full schemas)
-3. File candidates
+3. File candidates. A file whose text matches the request has one scrubbed snippet of at most
+   120 characters, marked UNTRUSTED
 4. Memory, marked UNTRUSTED
 5. Step history, observations marked UNTRUSTED
 6. The request, last

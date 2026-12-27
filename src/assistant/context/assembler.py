@@ -1,7 +1,7 @@
 """Prompt assembly under a token budget.
 
-Memories, file names, observations and the arguments the model chose are data. They are cleaned so
-that none of them can start a line of the prompt, or open or close an UNTRUSTED block.
+Memories, file names, text from files, observations and the arguments the model chose are data. They
+are cleaned so that none of them can start a line of the prompt, or open or close an UNTRUSTED block.
 """
 
 from __future__ import annotations
@@ -12,9 +12,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from assistant.context.aliases import HIDDEN_PATH, AliasMap
+from assistant.context.content_search import SNIPPET_CHARS
 from assistant.context.tokens import CHARS_PER_TOKEN, count_tokens
 from assistant.tools.builtin import NO_MATCH, NOTHING_TO_LIST
 from assistant.types import Context, FileCandidate, Memory, Observation, Step, ToolCall, ToolSpec
@@ -55,6 +56,14 @@ class PathLeakError(Exception):
     """Raised instead of returning a prompt that has a real path outside the user's request."""
 
 
+class _FileLine(NamedTuple):
+    """One file candidate."""
+
+    label: str
+    line: str
+    snippet: str  # Cleaned. Empty if the text of the file does not match.
+
+
 @dataclass
 class _Draft:
     """What is still in the prompt. The drop functions shrink it."""
@@ -62,7 +71,7 @@ class _Draft:
     request: str
     tools: Sequence[ToolSpec]
     roots: list[str]
-    files: list[tuple[str, str]]  # label, line
+    files: list[_FileLine]
     memories: list[tuple[Memory, str]]  # memory, line
     history: Sequence[Step]  # Cleaned.
     calls: Sequence[str]  # One line for the call of each step.
@@ -137,12 +146,15 @@ def _tools_section(tools: Sequence[ToolSpec]) -> str:
     return "\n".join(["# Tools", *lines])
 
 
-def _files_section(roots: list[str], files: list[tuple[str, str]]) -> str:
-    lines = [line for _, line in files]
+def _files_section(roots: list[str], files: list[_FileLine]) -> str:
+    lines = [file.line for file in files]
     if lines:
         lines.insert(0, "Possible matches for the request, best first. Use their labels in calls:")
     else:
         lines = ["No matching files."]
+    snippets = [f"{QUOTE}{file.label}: {file.snippet}" for file in files if file.snippet]
+    if snippets:
+        lines.append(_block("text in these files", snippets))
     return "\n".join(["# Files", "Top folders:", *roots, *lines])
 
 
@@ -174,10 +186,8 @@ def _request_heading() -> str:
 # Lines
 
 
-def _file_lines(
-    candidates: Sequence[FileCandidate], alias_map: AliasMap
-) -> list[tuple[str, str]]:
-    """Return (label, line) for each file once. The roots are left out, as they are always shown."""
+def _file_lines(candidates: Sequence[FileCandidate], alias_map: AliasMap) -> list[_FileLine]:
+    """Return a line for each file once. The roots are left out, as they are always shown."""
     seen = {alias_map.alias_for(root) for root in alias_map.roots}
     lines = []
     for candidate in candidates:
@@ -190,7 +200,11 @@ def _file_lines(
         seen.add(label)
         # The parent of the real file, because the label is also of the real file, not of a link.
         parent = alias_map.describe(alias_map.resolve(label).parent)
-        lines.append((label, f"- {name}, modified {_date(candidate.mtime)}, in {parent}"))
+        lines.append(_FileLine(
+            label,
+            f"- {name}, modified {_date(candidate.mtime)}, in {parent}",
+            alias_map.clean_excerpt(candidate.snippet or "", SNIPPET_CHARS),
+        ))
     return lines
 
 
@@ -289,8 +303,7 @@ def _drop_memories(draft: _Draft, excess: Callable[[], int]) -> None:
 
 def _drop_files(draft: _Draft, excess: Callable[[], int]) -> None:
     while len(draft.files) > MIN_FILES and excess() > 0:
-        label, _ = draft.files.pop()
-        draft.dropped.append(f"file candidate {label}")
+        draft.dropped.append(f"file candidate {draft.files.pop().label}")
 
 
 def _compress_history(draft: _Draft, excess: Callable[[], int]) -> None:

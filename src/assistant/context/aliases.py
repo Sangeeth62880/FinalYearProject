@@ -33,6 +33,8 @@ _MARKER = re.compile(
     rf"<[<\s]*+[^<>]{{0,20}}?{_WORD}(?:[^<>]{{0,80}}>(?:\s*>)*)?|(?:end[\s_-]*)?{_WORD}\s*>(?:\s*>)*",
     re.IGNORECASE,
 )
+# Text from a file cannot mean a label of this request, but it can look like one.
+_LABEL = re.compile(r"(?<![^\W\d_])(files?|folders?)\s*\d+", re.IGNORECASE)
 _BRACKET_RUN = re.compile(r"([<>])(?:\s*\1){2,}")
 
 # A known path is replaced by its label only between these characters. Anything else could be part
@@ -172,6 +174,17 @@ class AliasMap:
         # Joined first, so that a marker that was split over lines is found.
         clean = self.clean(" ".join(text.split()))
         return self._hide_roots(" ".join(clean.split()))
+
+    def clean_excerpt(self, text: str, max_chars: int) -> str:
+        """Return `text` from a file as one clean line of at most `max_chars` characters.
+
+        Unlike `clean`, it leaves no label in it, issued or not, and hides known paths too.
+        """
+        hidden = _any_of(self._root_texts | self._spellings.keys())
+        line = self.clean_to_line(re.sub(f"{hidden}(?:{hidden}|{_PATH_CHAR})*", HIDDEN_PATH, text))
+        line = _replace_folded(_LABEL, lambda match: f"{match[1]} {REPLACEMENT}", line)
+        line = self._hide_roots(line)
+        return line if len(line) <= max_chars else line[: max_chars - len(ELLIPSIS)] + ELLIPSIS
 
     def cut(self, text: str, end: int) -> str:
         """Return `text[:end]`, or less if that would end inside the display form of a label."""

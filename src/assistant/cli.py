@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from assistant.config import Config, ConfigError
+from assistant.context.content_search import open_content_index
 from assistant.context.file_retrieval import FileIndex
 from assistant.context.memory import JsonlMemoryStore
 from assistant.loop import Deps, run
@@ -66,13 +67,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def _run(request: str, config: Config, planner: Planner) -> int:
+    content = open_content_index(config)  # If there is none, files are found by name only.
     deps = Deps(
         config=config,
-        registry=build_registry(config),
+        registry=build_registry(config, content),
         index=FileIndex(config.roots),
         memory=_memory_store(config),
         planner=planner,
         record_episodes=True,
+        content=content,
     )
     result = run(request, deps, on_step=_print_step)
     _print(result.message)

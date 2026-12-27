@@ -1,4 +1,7 @@
-"""File index and candidate retrieval over names, paths and metadata. File contents are not read."""
+"""File index and candidate retrieval over names, paths and metadata.
+
+File contents are not read here. With a content index, its results are merged with those by name.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +10,17 @@ import os
 import re
 import time
 import unicodedata
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from assistant.context.ranking import BM25Ranker, tokenize, trigram_similarity
 from assistant.paths import ensure_inside_roots, is_visible
 from assistant.types import FileCandidate, FileRetrieval
+
+if TYPE_CHECKING:
+    from assistant.context.content_search import ContentIndex
 
 DEFAULT_K = 5
 TYPE_SUFFIXES = {
@@ -25,6 +32,7 @@ TYPE_SUFFIXES = {
 }
 RECENCY_WORDS = frozenset({"latest", "newest", "recent", "last"})
 SECONDS_PER_DAY = 86_400
+RRF_OFFSET = 60  # Of reciprocal rank fusion.
 
 logger = logging.getLogger(__name__)
 
@@ -115,11 +123,17 @@ def candidate_files(
     k: int = DEFAULT_K,
     config: RetrievalConfig = DEFAULT_RETRIEVAL,
     now: float | None = None,
+    content: ContentIndex | None = None,
+    always: Collection[Path] = (),
 ) -> FileRetrieval:
     """Rank the indexed files and folders against `request` and detect ties for the best one.
 
     `now` is a timestamp in seconds, by default the current time. `tied` is computed before the
     cut to `k`, so it can hold more files than `candidates`.
+
+    With `content`, the files whose text matches are merged into the ranking, and the scores are
+    those of the merged ranking. `tied` is the same as without it: it depends on names only. The
+    real files in `always` are then returned too if they match but are not among the best `k`.
     """
     named = _uniquely_named(request, index.entries)
     ranked = [
@@ -128,17 +142,26 @@ def candidate_files(
         if kept
     ]
     tied = () if named else _tied(ranked, config.tie_margin)
+    if content is not None:
+        return FileRetrieval(_with_content(request, ranked, index, content, k, always), tied)
     return FileRetrieval(candidates=tuple(ranked[:k]), tied=tied)
 
 
 def search_files(
-    query: str, index: FileIndex, config: RetrievalConfig = DEFAULT_RETRIEVAL
+    query: str,
+    index: FileIndex,
+    config: RetrievalConfig = DEFAULT_RETRIEVAL,
+    content: ContentIndex | None = None,
 ) -> list[Path]:
     """Return files in candidate_files() order: those that match every query word, if there are any,
     else those that match at least one.
 
     A word matches if it is in the file name or a parent folder name, is close to a word there, or
     names the file type. Only partial matches can be left out for a low score.
+
+    With `content`, all files whose text matches are added, and nothing is left out for them. They come after files that match every word by name, and are merged with partial
+    matches. The result does not say which files were found by name, so it cannot settle which of
+    several files is meant: one of them can be here only because of its text.
     """
     words = tokenize(query)
     named = _uniquely_named(query, index.entries)
@@ -149,7 +172,14 @@ def search_files(
     ]
     # A query without words, such as "---", can still be a full file name.
     complete = [path for path, kept, found in files if all(found) and (words or kept)]
-    return complete or [path for path, kept, found in files if kept and any(found)]
+    by_name = complete or [path for path, kept, found in files if kept and any(found)]
+    if content is None:
+        return by_name
+    # The content index has no links, so a file can be in `index` only as a link to it.
+    paths = {_real(path): path for path, _, _ in files}
+    ranking = content.rank(query, match="all" if complete else "most", within=paths)
+    by_content = [paths[path] for path in ranking.scores]
+    return list(_merged(by_name, by_content, _fully_named(query, index.entries), complete))
 
 
 def mentions(request: str, phrase: str) -> bool:
@@ -170,6 +200,67 @@ def named_paths(request: str, paths: Iterable[Path]) -> set[Path]:
         path for path, found in spans.items()
         if any(not _is_inside_another(span, every_span) for span in found)
     }
+
+
+def _with_content(
+    request: str,
+    ranked: list[FileCandidate],
+    index: FileIndex,
+    content: ContentIndex,
+    k: int,
+    always: Collection[Path],
+) -> tuple[FileCandidate, ...]:
+    """Merge the whole ranking by name with that by content, and only then cut it to `k`.
+
+    Files with their full name in the request stay first.
+    """
+    files = {entry.path: entry for entry in index.entries if not entry.is_dir}
+    by_name = {candidate.path: candidate for candidate in ranked}
+    first = _fully_named(request, index.entries)
+
+    def shown(by_content: Iterable[Path]) -> dict[Path, float]:
+        merged = _merged(list(by_name), list(by_content), first)
+        return {
+            path: score for place, (path, score) in enumerate(merged.items())
+            if place < k or _real(path) in always
+        }
+
+    scores, snippets = content.rank(
+        request, match="most", within=files, choose=lambda paths: map(_real, shown(paths))
+    )
+    return tuple(
+        replace(
+            by_name.get(path) or FileCandidate(path, False, 0.0, files[path].mtime),
+            score=score,
+            snippet=snippets.get(_real(path)),
+        )
+        for path, score in shown(scores).items()
+    )
+
+
+def _merged(
+    by_name: list[Path], by_content: list[Path], *first: Iterable[Path]
+) -> dict[Path, float]:
+    """Merge two rankings by reciprocal rank fusion. Returns the scores, best first.
+
+    The files in `first` come before all others, group by group. A file and the links to it are one
+    result, under the path that is best by name. Equal scores keep the order of the rankings.
+    """
+    scores: dict[Path, float] = {}
+    shown: dict[Path, Path] = {}
+    for ranking in (by_name, by_content):
+        for path in ranking:
+            shown.setdefault(_real(path), path)
+        for rank, file in enumerate(dict.fromkeys(map(_real, ranking)), 1):
+            scores[file] = scores.get(file, 0.0) + 1 / (RRF_OFFSET + rank)
+    groups = [set(map(_real, group)) for group in first]
+    order = sorted(scores, key=lambda file: (*(file not in g for g in groups), -scores[file]))
+    return {shown[file]: scores[file] for file in order}
+
+
+def _real(path: Path) -> Path:
+    """Follow an indexed path if it is a link. Its parent folders are never links."""
+    return Path(os.path.realpath(path)) if os.path.islink(path) else path
 
 
 def _ranked(
@@ -258,6 +349,16 @@ def _tied(ranked: list[FileCandidate], margin: float) -> tuple[Path, ...]:
 
 def _uniquely_named(request: str, entries: tuple[IndexEntry, ...]) -> set[int]:
     """Return the files whose full base name is in the request and belongs to no other file."""
+    return {same[0] for same in _files_by_full_name(request, entries) if len(same) == 1}
+
+
+def _fully_named(request: str, entries: tuple[IndexEntry, ...]) -> set[Path]:
+    """Return the files whose full base name is in the request, also if several have that name."""
+    return {entries[i].path for same in _files_by_full_name(request, entries) for i in same}
+
+
+def _files_by_full_name(request: str, entries: tuple[IndexEntry, ...]) -> list[list[int]]:
+    """Return the files with each full base name that is in the request."""
     text = _normalise_name(request)
     files: dict[str, list[int]] = {}
     for i, entry in enumerate(entries):
@@ -267,7 +368,7 @@ def _uniquely_named(request: str, entries: tuple[IndexEntry, ...]) -> set[int]:
     # "grocery list.txt" does not also name "list.txt".
     every_span = {span for span, _ in spans}
     named = {name for span, name in spans if not _is_inside_another(span, every_span)}
-    return {files[name][0] for name in named if len(files[name]) == 1}
+    return [files[name] for name in named]
 
 
 def _longest_name_spans(path: Path, text: str) -> list[tuple[int, int]]:

@@ -57,6 +57,7 @@ class FileCandidate:
     is_dir: bool
     score: float
     mtime: float
+    snippet: str | None = None  # Untrusted text from the file, if its text matches the request.
 
 
 @dataclass(frozen=True)

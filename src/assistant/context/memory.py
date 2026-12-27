@@ -6,10 +6,12 @@ successful action, never from the model. Error and log messages contain no real 
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
 import os
+import stat
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, fields, replace
@@ -83,7 +85,8 @@ class JsonlMemoryStore:
         """Append one memory to the file and return it.
 
         Raises ValueError or TypeError for an invalid field, PermissionError if `path` is outside
-        the roots or the store itself is inside one, and OSError if the file cannot be written.
+        the roots, the store itself is inside one, or the store is a link or not a regular file,
+        and OSError if the file cannot be written.
         """
         self._check_fields(text, source, kind, key)
         memory = Memory(
@@ -117,7 +120,7 @@ class JsonlMemoryStore:
     def _load(self) -> list[Memory]:
         """Return every valid record in file order. Other lines are logged and skipped."""
         try:
-            data = self._file.read_bytes()
+            data = _read(self._file)
         except FileNotFoundError:
             return []
         except OSError as exc:
@@ -183,7 +186,10 @@ class JsonlMemoryStore:
             raise PermissionError("the path of a memory must be inside the allowed roots") from None
 
     def _writable_file(self) -> Path:
-        """Return the resolved store file. Raises PermissionError if it is inside a root."""
+        """Return the store file with its folder resolved.
+
+        Raises PermissionError if it is inside a root, or if writing would change another file.
+        """
         try:
             file = self._file.resolve()
         except (OSError, RuntimeError, ValueError):
@@ -193,7 +199,15 @@ class JsonlMemoryStore:
                 "the memory store is inside an allowed root, and those are read-only; "
                 "set ASSISTANT_DATA_DIR to a folder outside ASSISTANT_ROOTS"
             )
-        return file
+        try:
+            usable = _is_only_file(os.lstat(self._file))
+        except OSError:
+            usable = True  # It is missing, or opening it fails for the same reason.
+        if not usable:
+            raise PermissionError(
+                "the memory store is a link or not a regular file, so nothing is written to it"
+            )
+        return self._file.parent.resolve() / self._file.name
 
 
 def record_episode(store: MemoryStore, tool_name: str, path: Path) -> Memory:
@@ -237,9 +251,33 @@ def _check_created_at(value: Any) -> None:
         raise ValueError("created_at must be a UTC ISO 8601 time")
 
 
+def _is_only_file(status: os.stat_result) -> bool:
+    """Return whether it is a regular file that has no other name, which is what a hard link is."""
+    return stat.S_ISREG(status.st_mode) and status.st_nlink <= 1
+
+
+def _open_at_once(file: str, flags: int) -> int:
+    """Open a file without waiting for the other end if it is a pipe."""
+    return os.open(file, flags | os.O_NONBLOCK, 0o666)
+
+
+def _open_only_file(file: str, flags: int) -> int:
+    return _open_at_once(file, flags | os.O_NOFOLLOW)
+
+
+def _read(file: Path) -> bytes:
+    with open(file, "rb", opener=_open_at_once) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file")
+        return stream.read()
+
+
 def _append_line(file: Path, line: bytes) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open("a+b") as stream:
+    with open(file, "a+b", opener=_open_only_file) as stream:
+        # Checked again, because it can have been replaced since the first check.
+        if not _is_only_file(os.fstat(stream.fileno())):
+            raise OSError(errno.EPERM, "Not a regular file with one name")
         # A crash can cut off the last line. The new record must not become part of it.
         if stream.seek(0, os.SEEK_END) > 0:
             stream.seek(-1, os.SEEK_END)
