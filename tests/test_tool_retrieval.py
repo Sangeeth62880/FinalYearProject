@@ -59,6 +59,11 @@ def test_all_tools_in_registration_order_at_five_and_ranked_at_ten():
     assert names(select_tools("timer", MANY)) == ["set_timer", "alpha", "beta"]
 
 
+@pytest.mark.parametrize(("count", "shown"), [(5, 5), (6, 3), (9, 3)])
+def test_tools_are_ranked_from_the_sixth_tool_on(count, shown):
+    assert len(select_tools("timer", MANY[:count])) == shown
+
+
 def test_select_limits_can_be_changed():
     assert names(select_tools("timer", TOOLS, k=2, show_all_up_to=4)) == ["set_timer", "alpha"]
     assert select_tools("timer", MANY, show_all_up_to=10) == MANY

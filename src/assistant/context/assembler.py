@@ -8,15 +8,13 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from assistant.context.aliases import HIDDEN_PATH, REPLACEMENT, UNSAFE_CATEGORIES, AliasMap
+from assistant.context.aliases import HIDDEN_PATH, AliasMap
 from assistant.context.tokens import CHARS_PER_TOKEN, count_tokens
 from assistant.tools.builtin import NO_MATCH, NOTHING_TO_LIST
 from assistant.types import Context, FileCandidate, Memory, Observation, Step, ToolCall, ToolSpec
@@ -37,20 +35,11 @@ You help a user with their files. Reply with one JSON object only, like these ex
 - Do not repeat a call that already succeeded.
 - Use action "final" when done, when nothing was found, or when these tools cannot do it. \
 Put the answer in "message".
-- Use action "need_more_tools" only to see tools not listed here."""
+- Use action "call" to run a listed tool. Use "need_more_tools" only if no listed tool fits."""
 
 BLOCK_START = "<<<UNTRUSTED {name}>>>"
 BLOCK_END = "<<<END UNTRUSTED>>>"
 QUOTE = "| "
-BROKEN_MARKER = "[marker removed]"
-
-# Anything that reads like a block marker, in any case and spacing, with "<" before it or ">" after.
-_WORD = r"[\s_-]*".join("untrusted")
-_MARKER = re.compile(
-    rf"<[<\s]*+[^<>]{{0,20}}?{_WORD}(?:[^<>]{{0,80}}>(?:\s*>)*)?|(?:end[\s_-]*)?{_WORD}\s*>(?:\s*>)*",
-    re.IGNORECASE,
-)
-_BRACKET_RUN = re.compile(r"([<>])(?:[ \t]*\1){2,}")
 _LISTING_TOOLS = ("list_files", "find_files")
 
 logger = logging.getLogger(__name__)
@@ -73,7 +62,8 @@ class _Draft:
     roots: list[str]
     files: list[tuple[str, str]]  # label, line
     memories: list[tuple[Memory, str]]  # memory, line
-    history: Sequence[Step]
+    history: Sequence[Step]  # Cleaned.
+    calls: Sequence[str]  # One line for the call of each step.
     latest_output: str
     compressed: int = 0  # How many of the first steps are shown in one line.
     dropped: list[str] = field(default_factory=list)
@@ -96,17 +86,19 @@ def build_context(
     _check_no_real_path(
         alias_map, (*(m.text for m in memories), *(s.observation.output for s in history))
     )
+    steps = [_clean_step(step, alias_map) for step in history]
     draft = _Draft(
         request=request,
         tools=tools,
-        roots=[f"- {_one_line(alias_map.describe(root))}" for root in alias_map.roots],
+        roots=[f"- {alias_map.describe(root)}" for root in alias_map.roots],
         files=_file_lines(file_candidates, alias_map),
         memories=[(memory, _memory_line(memory, alias_map)) for memory in memories],
-        history=[_hide_real_paths(step, alias_map) for step in history],
-        latest_output=_clean(history[-1].observation.output) if history else "",
+        history=steps,
+        calls=[_call_line(step, alias_map) for step in steps],
+        latest_output=steps[-1].observation.output if steps else "",
     )
-    _apply_section_caps(draft)
-    _apply_budget(draft, budget)
+    _apply_section_caps(draft, alias_map)
+    _apply_budget(draft, alias_map, budget)
     body = _body(draft)
     # The request is left out because of where it is, not by searching for its text, so a path
     # that is also in the request is still found in any other section.
@@ -163,13 +155,13 @@ def _history_section(draft: _Draft) -> str:
     if not draft.history:
         return ""
     lines = ["# Steps so far"]
-    for number, step in enumerate(draft.history, 1):
+    for number, (step, call) in enumerate(zip(draft.history, draft.calls, strict=True), 1):
         if number <= draft.compressed:
             lines.append(_compressed_step(number, step))
         elif number < len(draft.history):
-            lines.append(_full_step(number, step, _clean(step.observation.output)))
+            lines.append(_full_step(number, step, call, step.observation.output))
         else:
-            lines.append(_full_step(number, step, draft.latest_output))
+            lines.append(_full_step(number, step, call, draft.latest_output))
     return "\n".join(lines)
 
 
@@ -196,14 +188,13 @@ def _file_lines(
         seen.add(label)
         # The parent of the real file, because the label is also of the real file, not of a link.
         parent = alias_map.describe(alias_map.resolve(label).parent)
-        line = f"- {name}, modified {_date(candidate.mtime)}, in {parent}"
-        lines.append((label, _one_line(line)))
+        lines.append((label, f"- {name}, modified {_date(candidate.mtime)}, in {parent}"))
     return lines
 
 
 def _memory_line(memory: Memory, alias_map: AliasMap) -> str:
     name = _describe(memory.path, alias_map) if memory.path is not None else None
-    return _one_line(f"- [{memory.kind}] {memory.text}" + (f" -> {name}" if name else ""))
+    return alias_map.clean_to_line(f"- [{memory.kind}] {memory.text}") + (f" -> {name}" if name else "")
 
 
 def _compressed_step(number: int, step: Step) -> str:
@@ -215,16 +206,19 @@ def _compressed_step(number: int, step: Step) -> str:
         outcome = f"ok, {count} result{'' if count == 1 else 's'}"
     else:
         outcome = "ok"
-    return f"Step {number}: {_one_line(step.call.tool)} -> {outcome}"
+    return f"Step {number}: {step.call.tool} -> {outcome}"
 
 
-def _full_step(number: int, step: Step, output: str) -> str:
-    """Return the call and as much of its cleaned output as is given."""
-    call = _one_line(_compact_json({"tool": step.call.tool, "args": step.call.args}))
+def _call_line(step: Step, alias_map: AliasMap) -> str:
+    return alias_map.clean_to_line(_compact_json({"tool": step.call.tool, "args": step.call.args}))
+
+
+def _full_step(number: int, step: Step, call: str, output: str) -> str:
+    """Return the call and as much of its output as is given."""
     outcome = "ok" if step.observation.ok else "failed"
     if not output:
         return f"Step {number}: {call} -> {outcome}, no output shown"
-    if step.observation.truncated or len(output) < len(_clean(step.observation.output)):
+    if step.observation.truncated or len(output) < len(step.observation.output):
         outcome += ", only the start of the output is shown"
     # With a prefix, no line of the output can pass for a heading or a step.
     lines = [QUOTE + line for line in output.split("\n")]
@@ -255,7 +249,7 @@ def _compact_json(value: Any) -> str:
 # Dropping. `excess` returns by how many tokens the prompt, or one section, is over its limit.
 
 
-def _apply_section_caps(draft: _Draft) -> None:
+def _apply_section_caps(draft: _Draft, alias_map: AliasMap) -> None:
     def over(cap: int, section: Callable[[], str]) -> Callable[[], int]:
         return lambda: count_tokens(section()) - cap
 
@@ -263,17 +257,17 @@ def _apply_section_caps(draft: _Draft) -> None:
     _drop_files(draft, over(FILES_CAP, lambda: _files_section(draft.roots, draft.files)))
     history_excess = over(HISTORY_CAP, lambda: _history_section(draft))
     _compress_history(draft, history_excess)
-    _shorten_latest_output(draft, history_excess)
+    _shorten_latest_output(draft, alias_map, history_excess)
 
 
-def _apply_budget(draft: _Draft, budget: int) -> None:
+def _apply_budget(draft: _Draft, alias_map: AliasMap, budget: int) -> None:
     def excess() -> int:
         return count_tokens(_body(draft) + draft.request) - budget
 
     _drop_memories(draft, excess)
     _drop_files(draft, excess)
     _compress_history(draft, excess)
-    _shorten_latest_output(draft, excess)
+    _shorten_latest_output(draft, alias_map, excess)
     if excess() > 0:
         raise ContextBudgetError(
             f"the prompt needs {budget + excess()} tokens, but the budget is {budget}"
@@ -298,53 +292,34 @@ def _compress_history(draft: _Draft, excess: Callable[[], int]) -> None:
         draft.dropped.append(f"history: step {draft.compressed} compressed")
 
 
-def _shorten_latest_output(draft: _Draft, excess: Callable[[], int]) -> None:
+def _shorten_latest_output(
+    draft: _Draft, alias_map: AliasMap, excess: Callable[[], int]
+) -> None:
     before = draft.latest_output
     is_listing = bool(draft.history) and draft.history[-1].call.tool in _LISTING_TOOLS
     while draft.latest_output and (tokens := excess()) > 0:
         keep = len(draft.latest_output) - max(1, int(tokens * CHARS_PER_TOKEN))
-        draft.latest_output = _cut(draft.latest_output, max(0, keep), is_listing)
+        end = _cut_at(draft.latest_output, max(0, keep), is_listing)
+        draft.latest_output = alias_map.cut(draft.latest_output, end)
     if draft.latest_output != before:
         draft.dropped.append("history: latest observation shortened")
 
 
-def _cut(text: str, length: int, whole_lines: bool) -> str:
-    """Return at most `length` characters: whole lines, or up to a line or word end near the cut.
+def _cut_at(text: str, length: int, whole_lines: bool) -> int:
+    """Return where to cut `text` to at most `length` characters: a line end, or a word end near it.
 
     So "File 12" is never cut to "File 1", which is the label of another file.
     """
     if whole_lines:
-        return text[: max(0, text.rfind("\n", 0, length + 1))]
+        return max(0, text.rfind("\n", 0, length + 1))
     for separator in ("\n", " "):
         end = text.rfind(separator, 0, length + 1)
         if end >= 0 and end >= length / 2:
-            return text[:end]
-    return text[:length]
+            return end
+    return length
 
 
 # Untrusted text and real paths
-
-
-def _clean(text: str) -> str:
-    """Return `text` without control characters and without anything like a block marker."""
-    lines = "\n".join(text.splitlines()).replace("\t", " ")
-    clean = "".join(_clean_char(char) for char in lines)
-    # Full-width and other compatibility characters can spell a marker too.
-    folded = unicodedata.normalize("NFKC", clean)
-    if _MARKER.search(folded) or _BRACKET_RUN.search(folded):
-        clean = folded
-    return _BRACKET_RUN.sub(r"\1", _MARKER.sub(BROKEN_MARKER, clean))
-
-
-def _clean_char(char: str) -> str:
-    category = unicodedata.category(char)
-    if char == "\n" or category not in UNSAFE_CATEGORIES:
-        return char
-    return "" if category == "Cf" else REPLACEMENT
-
-
-def _one_line(text: str) -> str:
-    return " ".join(_clean(text).split())
 
 
 def _describe(path: Path, alias_map: AliasMap) -> str | None:
@@ -357,10 +332,17 @@ def _describe(path: Path, alias_map: AliasMap) -> str | None:
         return None
 
 
-def _hide_real_paths(step: Step, alias_map: AliasMap) -> Step:
-    """Hide the real paths in a call. The model can copy one from the user's request."""
-    call = ToolCall(_hidden(step.call.tool, alias_map), _hidden(step.call.args, alias_map))
-    return Step(call, step.observation)
+def _clean_step(step: Step, alias_map: AliasMap) -> Step:
+    """Clean what the tool returned, and hide real paths in the call.
+
+    The model can copy a path from the user's request.
+    """
+    tool = alias_map.clean_to_line(_hidden(step.call.tool, alias_map))
+    output = alias_map.clean(step.observation.output)
+    return Step(
+        ToolCall(tool, _hidden(step.call.args, alias_map)),
+        Observation(step.observation.ok, output, step.observation.truncated),
+    )
 
 
 def _hidden(value: Any, alias_map: AliasMap) -> Any:

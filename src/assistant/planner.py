@@ -1,1 +1,228 @@
-"""Planner clients that propose the next action."""
+"""Planner clients: ask the model for the next step and check that the reply fits the contract.
+
+Log messages and error reasons never include the prompt or the reply, which can hold private text
+and, from the user's own request, real paths.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import requests
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
+
+from assistant.config import Config, ConfigError
+from assistant.types import Context
+
+ACTIONS = ("call", "final", "need_more_tools")
+PLANNER_ERROR = "planner error"
+TIMEOUT = (5, 120)  # Seconds to connect, and to wait for the whole reply.
+MAX_ATTEMPTS = 2
+NEARLY_FULL = 0.9  # Of num_ctx. Ollama refuses or, in some versions, cuts a longer prompt.
+
+logger = logging.getLogger(__name__)
+
+
+class PlannerError(Exception):
+    """Raised for a reply that is not a valid plan. The message is a short reason."""
+
+
+@dataclass(frozen=True)
+class PlannerStats:
+    """Measurements of one `OllamaPlanner.plan` call."""
+
+    attempts: int
+    valid: bool  # Whether a valid plan was returned, on any attempt.
+    latency: float  # Seconds, all attempts together.
+    prompt_eval_count: int | None  # Prompt tokens reported by Ollama, with its chat template.
+    estimated_tokens: int  # Context.token_count, without the chat template.
+
+
+class Planner(Protocol):
+    """Chooses the next step."""
+
+    def plan(self, context: Context) -> dict[str, Any]:
+        """Return a plan in the flat format of AGENTS.md."""
+        ...
+
+
+def planner_schema(tool_names: Collection[str]) -> dict[str, Any]:
+    """Return the JSON schema of a plan that can use only the tools in `tool_names`.
+
+    "$ref" adds no rule. It is there for Ollama, which can sort "properties" by name and then makes
+    the model write "args" before it has chosen a tool. A list keeps its order.
+    """
+    properties = {
+        "action": {"type": "string", "enum": list(ACTIONS)},
+        "tool": {"type": ["string", "null"], "enum": [*tool_names, None]},
+        "args": {"type": "object"},
+        "message": {"type": ["string", "null"]},
+    }
+    in_order = [
+        {"type": "object", "properties": {key: value}, "required": [key]}
+        for key, value in properties.items()
+    ]
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+        "$ref": "#/$defs/in_order",
+        "$defs": {"in_order": {"allOf": in_order}},
+    }
+
+
+def parse_plan(raw: str, tool_names: Collection[str]) -> dict[str, Any]:
+    """Return the plan in `raw`. Raises PlannerError if it does not fit the contract."""
+    try:
+        plan = json.loads(raw, parse_float=_finite, parse_constant=_finite)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise PlannerError("the reply is not JSON") from exc
+    error = next(Draft202012Validator(planner_schema(tool_names)).iter_errors(plan), None)
+    if error is not None:
+        raise PlannerError(_describe(error))
+    if plan["action"] == "call" and plan["tool"] is None:
+        raise PlannerError('action "call" needs a tool')
+    if plan["action"] == "final" and not (plan["message"] or "").strip():
+        raise PlannerError('action "final" needs a message')
+    return plan
+
+
+class OllamaPlanner:
+    """Asks a local model through Ollama, with the plan schema as a constraint on its output."""
+
+    def __init__(self, config: Config, session: requests.Session | None = None) -> None:
+        """Raises ConfigError if the model is not set."""
+        if not config.model:
+            raise ConfigError("ASSISTANT_MODEL is required: set it to the name of an Ollama model")
+        self._model = config.model
+        self._url = f"{config.ollama_url.rstrip('/')}/api/chat"
+        self._num_ctx = config.num_ctx
+        self._session = session if session is not None else requests.Session()
+        self.last_stats: PlannerStats | None = None
+
+    def plan(self, context: Context) -> dict[str, Any]:
+        """Return the model's plan, or a final "planner error" if there is no valid one.
+
+        An invalid response is retried once. A failed connection and a timeout are not.
+        """
+        self.last_stats = None
+        body = self._body(context)
+        plan, prompt_tokens, attempts = None, None, 0
+        start = time.perf_counter()
+        while plan is None and attempts < MAX_ATTEMPTS:
+            attempts += 1
+            try:
+                reply = self._ask(body)
+                prompt_tokens = _prompt_tokens(reply)
+                plan = parse_plan(_content(reply), context.tool_names)
+            except PlannerError as exc:
+                logger.warning("planner attempt %d: %s", attempts, exc)
+            except requests.RequestException as exc:
+                # The message of the exception is left out, as the URL can hold a password.
+                logger.warning("planner attempt %d: no reply from Ollama (%s)",
+                               attempts, type(exc).__name__)
+                break
+        self.last_stats = PlannerStats(
+            attempts=attempts,
+            valid=plan is not None,
+            latency=time.perf_counter() - start,
+            prompt_eval_count=prompt_tokens,
+            estimated_tokens=context.token_count,
+        )
+        # Ollama gives no count if it refused the prompt.
+        self._warn_if_nearly_full(prompt_tokens or context.token_count)
+        return plan if plan is not None else _error_plan()
+
+    def _body(self, context: Context) -> dict[str, Any]:
+        return {
+            "model": self._model,
+            "messages": [{"role": "user", "content": context.prompt}],
+            "stream": False,
+            # Thinking models think by default. Models that cannot think accept False too.
+            "think": False,
+            "format": planner_schema(context.tool_names),
+            "options": {"temperature": 0, "num_ctx": self._num_ctx},
+        }
+
+    def _ask(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Return Ollama's response object. Raises PlannerError or RequestException."""
+        response = self._session.post(self._url, json=body, timeout=TIMEOUT)
+        if response.status_code != requests.codes.ok:
+            raise PlannerError(f"Ollama answered with HTTP {response.status_code}")
+        try:
+            reply = response.json()
+        except (ValueError, RecursionError) as exc:
+            raise PlannerError("Ollama's response is not JSON") from exc
+        if not isinstance(reply, dict):
+            raise PlannerError("Ollama's response is not an object")
+        return reply
+
+    def _warn_if_nearly_full(self, prompt_tokens: int) -> None:
+        if prompt_tokens >= NEARLY_FULL * self._num_ctx:
+            logger.warning(
+                "the prompt takes about %d of the %d tokens in num_ctx, so it may have been cut "
+                "or refused; raise ASSISTANT_NUM_CTX", prompt_tokens, self._num_ctx,
+            )
+
+
+class FakePlanner:
+    """Returns scripted plans in order, for tests. `contexts` has every context it was given."""
+
+    def __init__(self, responses: Iterable[dict[str, Any]]) -> None:
+        self._responses = list(responses)
+        self.contexts: list[Context] = []
+
+    def plan(self, context: Context) -> dict[str, Any]:
+        """Return the next scripted plan.
+
+        Raises PlannerError if it is not valid, and RuntimeError if there is none left.
+        """
+        self.contexts.append(context)
+        number = len(self.contexts)
+        if number > len(self._responses):
+            raise RuntimeError(
+                f"FakePlanner was called {number} times, but has {len(self._responses)} responses"
+            )
+        return parse_plan(json.dumps(self._responses[number - 1]), context.tool_names)
+
+
+def _finite(text: str) -> float:
+    """Convert a number. Python would also accept NaN and Infinity, which are not JSON."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def _error_plan() -> dict[str, Any]:
+    return {"action": "final", "tool": None, "args": {}, "message": PLANNER_ERROR}
+
+
+def _content(reply: dict[str, Any]) -> str:
+    message = reply.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise PlannerError("Ollama's response has no message text")
+    # A reply that was cut off is not complete JSON, but "not JSON" would hide the cause.
+    if reply.get("done_reason") == "length":
+        raise PlannerError("the reply was cut off at the length limit")
+    return content
+
+
+def _prompt_tokens(reply: dict[str, Any]) -> int | None:
+    count = reply.get("prompt_eval_count")
+    return count if type(count) is int else None
+
+
+def _describe(error: ValidationError) -> str:
+    """Say which key is wrong. The library's own message would repeat the reply."""
+    where = f'"{error.absolute_path[0]}"' if error.absolute_path else "the reply"
+    return f"{where} does not fit the schema ({error.validator})"

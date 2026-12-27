@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,16 @@ ELLIPSIS = "..."
 # Control characters, invisible format characters, bytes that are not UTF-8, line and paragraph
 # separators.
 UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+BROKEN_MARKER = "[marker removed]"
+
+# Anything that reads like a block marker, in any case and spacing, with "<" before it or ">" after.
+_WORD = r"[\s_-]*".join("untrusted")
+_MARKER = re.compile(
+    rf"<[<\s]*+[^<>]{{0,20}}?{_WORD}(?:[^<>]{{0,80}}>(?:\s*>)*)?|(?:end[\s_-]*)?{_WORD}\s*>(?:\s*>)*",
+    re.IGNORECASE,
+)
+_BRACKET_RUN = re.compile(r"([<>])(?:\s*\1){2,}")
 
 # A known path is replaced by its label only between these characters. Anything else could be part
 # of a longer name, and then the path is hidden instead of being given the label of another file.
@@ -139,19 +149,91 @@ class AliasMap:
             path = self._spellings.get(found) or self._spellings[found.removesuffix("/")]
             return self._display(self._labels[path])
 
-        return re.sub(pattern, replacement, text)
+        return self._hide_roots(re.sub(pattern, replacement, text))
+
+    def clean(self, text: str) -> str:
+        """Return `text`, for example a scrubbed output, safe to show in a prompt.
+
+        The display forms of issued labels stay as they are, because `resolve` accepts no other form,
+        and they are clean already. Each line is cleaned by itself, so the prompt has to put
+        something in front of every line. No root is left in the result.
+        """
+        shown = re.compile(f"({_any_of(self._displays())})")
+        # split() returns the text between the display forms at even places.
+        lines = (
+            "".join(part if index % 2 else _clean_line(part)
+                    for index, part in enumerate(shown.split(line)))
+            for line in text.splitlines()
+        )
+        return self._hide_roots("\n".join(lines))
+
+    def clean_to_line(self, text: str) -> str:
+        """Return `text` on one line, with single spaces, and cleaned as by `clean`."""
+        # Joined first, so that a marker that was split over lines is found.
+        clean = self.clean(" ".join(text.split()))
+        return self._hide_roots(" ".join(clean.split()))
+
+    def cut(self, text: str, end: int) -> str:
+        """Return `text[:end]`, or less if that would end inside the display form of a label."""
+        for match in re.finditer(_any_of(self._displays()), text):
+            if match.start() < end < match.end():
+                return text[: match.start()]
+        return text[:end]
 
     def expand(self, text: str) -> str:
         """Replace issued labels and their display forms by real paths, for text shown to the user."""
         paths = {form: str(path) for label, path in self._paths.items()
                  for form in (label, self._display(label))}
         # "File 1" is not a label in "File 12", "File 1.txt" or "MyFile 1".
-        pattern = rf"(?<!\w)(?:{_any_of(self._display(label) for label in self._paths)}"
+        pattern = rf"(?<!\w)(?:{_any_of(self._displays())}"
         pattern += rf"|{_any_of(self._paths)}(?!\w|\.\w))"
         return re.sub(pattern, lambda match: paths[match[0]], text)
 
+    def _hide_roots(self, text: str) -> str:
+        """Hide the roots that appear when characters inside or around them are removed."""
+        while self.contains_root(text):  # Again if the root has a folder named "[path]".
+            text = re.sub(_any_of(self._root_texts), HIDDEN_PATH, text)
+        return text
+
+    def _displays(self) -> list[str]:
+        return [self._display(label) for label in self._paths]
+
     def _display(self, label: str) -> str:
         return f"{label} ({_safe_name(self._paths[label].name)})"
+
+
+def _clean_line(line: str) -> str:
+    """Return `line` without control characters and without anything like a block marker.
+
+    Every other character stays as it is.
+    """
+    clean = "".join(_clean_char(char) for char in line.replace("\t", " "))
+    clean = _replace_folded(_MARKER, lambda _: BROKEN_MARKER, clean)
+    return _replace_folded(_BRACKET_RUN, lambda match: match[1], clean)
+
+
+def _replace_folded(
+    pattern: re.Pattern[str], replacement: Callable[[re.Match[str]], str], text: str
+) -> str:
+    """Replace what `pattern` finds in `text`, also if it is spelled in full-width characters.
+
+    Only the matches are changed. Folding the whole text could spell a real path in a file name.
+    """
+    folded = [unicodedata.normalize("NFKC", char) for char in text]
+    # The place in `text` of every folded character, as one character can fold to several.
+    places = [place for place, part in enumerate(folded) for _ in part]
+    parts, end = [], 0
+    for match in pattern.finditer("".join(folded)):
+        parts += [text[end : places[match.start()]], replacement(match)]
+        end = places[match.end() - 1] + 1
+    return "".join([*parts, text[end:]])
+
+
+def _clean_char(char: str) -> str:
+    category = unicodedata.category(char)
+    if category not in UNSAFE_CATEGORIES:
+        return char
+    return "" if category == "Cf" else REPLACEMENT
 
 
 def _any_of(texts: Iterable[str]) -> str:
@@ -161,10 +243,12 @@ def _any_of(texts: Iterable[str]) -> str:
 
 
 def _safe_name(name: str) -> str:
-    """Return a file name as one line of limited length."""
-    clean = "".join(
+    """Return a file name as one clean line of limited length, without any "/"."""
+    safe = "".join(
         REPLACEMENT if unicodedata.category(char) in UNSAFE_CATEGORIES else char for char in name
     )
+    # A run of spaces is hard for the model to copy.
+    clean = _clean_line(re.sub(r"\s+", " ", safe))
     if len(clean) <= MAX_NAME_CHARS:
         return clean
     start = MAX_NAME_CHARS - NAME_END_CHARS - len(ELLIPSIS)
