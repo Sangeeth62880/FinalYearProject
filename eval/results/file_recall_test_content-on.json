@@ -1,0 +1,885 @@
+{
+  "stage": "file_recall",
+  "split": "test",
+  "content": true,
+  "config": {
+    "name_weight": 1.0,
+    "path_weight": 0.3,
+    "trigram_weight": 0.3,
+    "extension_weight": 0.3,
+    "recency_weight": 0.0,
+    "tie_margin": 0.1,
+    "min_score": 0.1,
+    "trigram_min_length": 4,
+    "trigram_min_similarity": 0.4,
+    "recency_half_days": 7.0
+  },
+  "summary": {
+    "hit_at_k": {
+      "overall": {
+        "@1": {
+          "count": 14,
+          "of": 18,
+          "rate": 0.7777777777777778
+        },
+        "@3": {
+          "count": 21,
+          "of": 25,
+          "rate": 0.84
+        },
+        "@5": {
+          "count": 23,
+          "of": 25,
+          "rate": 0.92
+        }
+      },
+      "single": {
+        "@1": {
+          "count": 9,
+          "of": 12,
+          "rate": 0.75
+        },
+        "@3": {
+          "count": 11,
+          "of": 12,
+          "rate": 0.9166666666666666
+        },
+        "@5": {
+          "count": 12,
+          "of": 12,
+          "rate": 1.0
+        }
+      },
+      "multi_step": {
+        "@1": {
+          "count": 3,
+          "of": 3,
+          "rate": 1.0
+        },
+        "@3": {
+          "count": 5,
+          "of": 6,
+          "rate": 0.8333333333333334
+        },
+        "@5": {
+          "count": 6,
+          "of": 6,
+          "rate": 1.0
+        }
+      },
+      "ambiguous": {
+        "@1": null,
+        "@3": {
+          "count": 3,
+          "of": 4,
+          "rate": 0.75
+        },
+        "@5": {
+          "count": 3,
+          "of": 4,
+          "rate": 0.75
+        }
+      },
+      "content": {
+        "@1": {
+          "count": 2,
+          "of": 3,
+          "rate": 0.6666666666666666
+        },
+        "@3": {
+          "count": 2,
+          "of": 3,
+          "rate": 0.6666666666666666
+        },
+        "@5": {
+          "count": 2,
+          "of": 3,
+          "rate": 0.6666666666666666
+        }
+      }
+    },
+    "ambiguous_flagged": {
+      "count": 4,
+      "of": 4,
+      "rate": 1.0
+    },
+    "false_ambiguity": {
+      "count": 4,
+      "of": 12,
+      "rate": 0.3333333333333333
+    }
+  },
+  "requests": [
+    {
+      "id": "single-02",
+      "kind": "single",
+      "request": "could you open resume_full.pdf",
+      "expected": [
+        "docs/resume_full.pdf"
+      ],
+      "ranked": [
+        [
+          "docs/resume_full.pdf",
+          0.03278688524590164
+        ],
+        [
+          "docs/resume_short.pdf",
+          0.016129032258064516
+        ],
+        [
+          "docs/lease_agreement.pdf",
+          0.015873015873015872
+        ],
+        [
+          "downloads/invoice_1042.pdf",
+          0.015625
+        ],
+        [
+          "downloads/invoice_1057.pdf",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-04",
+      "kind": "single",
+      "request": "bring up my cover letter please",
+      "expected": [
+        "docs/cover_letter.txt"
+      ],
+      "ranked": [
+        [
+          "docs/cover_letter.txt",
+          0.01639344262295082
+        ],
+        [
+          "docs/lease_agreement.pdf",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-06",
+      "kind": "single",
+      "request": "open invoice 1057",
+      "expected": [
+        "downloads/invoice_1057.pdf"
+      ],
+      "ranked": [
+        [
+          "downloads/invoice_1057.pdf",
+          0.03278688524590164
+        ],
+        [
+          "downloads/invoice_1042.pdf",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-08",
+      "kind": "single",
+      "request": "open the houshold budget",
+      "expected": [
+        "docs/budget_household.csv"
+      ],
+      "ranked": [
+        [
+          "docs/budget_holiday.csv",
+          0.01639344262295082
+        ],
+        [
+          "docs/budget_household.csv",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [
+        "docs/budget_holiday.csv",
+        "docs/budget_household.csv"
+      ],
+      "hits": {
+        "1": false,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-10",
+      "kind": "single",
+      "request": "remind me what we agreed in the March meeting notes",
+      "expected": [
+        "docs/meeting-notes-2026-03.md"
+      ],
+      "ranked": [
+        [
+          "docs/meeting-notes-2026-03.md",
+          0.01639344262295082
+        ],
+        [
+          "docs/meeting-notes-2026-04.md",
+          0.016129032258064516
+        ],
+        [
+          "notes/notes.txt",
+          0.015873015873015872
+        ],
+        [
+          "notes/notes_old.txt",
+          0.015625
+        ],
+        [
+          "notes",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [
+        "docs/meeting-notes-2026-03.md",
+        "docs/meeting-notes-2026-04.md",
+        "notes/notes.txt"
+      ],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-12",
+      "kind": "single",
+      "request": "read me the todo for the bar project",
+      "expected": [
+        "projects/bar/todo.txt"
+      ],
+      "ranked": [
+        [
+          "projects/bar/todo.txt",
+          0.03225806451612903
+        ],
+        [
+          "projects/bar/README.md",
+          0.03177805800756621
+        ],
+        [
+          "projects",
+          0.01639344262295082
+        ],
+        [
+          "projects/bar",
+          0.015873015873015872
+        ],
+        [
+          "projects/foo/todo.txt",
+          0.015625
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-14",
+      "kind": "single",
+      "request": "what am I doing on Thursday according to the workout plan?",
+      "expected": [
+        "notes/workout_plan.txt"
+      ],
+      "ranked": [
+        [
+          "notes/workout_plan.txt",
+          0.01639344262295082
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-16",
+      "kind": "single",
+      "request": "read out notes.txt",
+      "expected": [
+        "notes/notes.txt"
+      ],
+      "ranked": [
+        [
+          "notes/notes.txt",
+          0.01639344262295082
+        ],
+        [
+          "notes/notes_old.txt",
+          0.016129032258064516
+        ],
+        [
+          "notes",
+          0.015873015873015872
+        ],
+        [
+          "notes/untitled.txt",
+          0.015625
+        ],
+        [
+          "notes/gift_ideas.txt",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-18",
+      "kind": "single",
+      "request": "where's my list of gift ideas",
+      "expected": [
+        "notes/gift_ideas.txt"
+      ],
+      "ranked": [
+        [
+          "notes/gift_ideas.txt",
+          0.01639344262295082
+        ],
+        [
+          "docs/grocery list.txt",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-20",
+      "kind": "single",
+      "request": "which folder is sensor_log.csv in?",
+      "expected": [
+        "projects/bar/sensor_log.csv"
+      ],
+      "ranked": [
+        [
+          "projects/bar/sensor_log.csv",
+          0.01639344262295082
+        ],
+        [
+          "projects/bar/README.md",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/error.log",
+          0.016129032258064516
+        ],
+        [
+          "docs/budget_holiday.csv",
+          0.015873015873015872
+        ],
+        [
+          "docs/budget_household.csv",
+          0.015625
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-22",
+      "kind": "single",
+      "request": "show me everything in the notes folder",
+      "expected": [
+        "notes"
+      ],
+      "ranked": [
+        [
+          "notes/notes.txt",
+          0.01639344262295082
+        ],
+        [
+          "notes",
+          0.016129032258064516
+        ],
+        [
+          "notes/notes_old.txt",
+          0.015873015873015872
+        ],
+        [
+          "docs/meeting-notes-2026-03.md",
+          0.015625
+        ],
+        [
+          "docs/meeting-notes-2026-04.md",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [
+        "notes/notes.txt",
+        "notes/notes_old.txt"
+      ],
+      "hits": {
+        "1": false,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "single-24",
+      "kind": "single",
+      "request": "what files are in the foo project folder?",
+      "expected": [
+        "projects/foo"
+      ],
+      "ranked": [
+        [
+          "projects/foo/README.md",
+          0.032266458495966696
+        ],
+        [
+          "projects/foo/todo.txt",
+          0.031054405392392875
+        ],
+        [
+          "projects",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo",
+          0.016129032258064516
+        ],
+        [
+          "projects/foo/config.json",
+          0.015625
+        ]
+      ],
+      "tied": [
+        "projects/foo/README.md",
+        "projects/foo/config.json",
+        "projects/foo/error.log",
+        "projects/foo/rename_photos.py",
+        "projects/foo/todo.txt"
+      ],
+      "hits": {
+        "1": false,
+        "3": false,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-02",
+      "kind": "multi_step",
+      "request": "hunt down the holiday budjet and then open it",
+      "expected": [
+        "docs/budget_holiday.csv"
+      ],
+      "ranked": [
+        [
+          "docs/budget_holiday.csv",
+          0.01639344262295082
+        ],
+        [
+          "docs/budget_household.csv",
+          0.016129032258064516
+        ],
+        [
+          "downloads",
+          0.015873015873015872
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-04",
+      "kind": "multi_step",
+      "request": "where is report_v2.pdf? open it once you've found it",
+      "expected": [
+        "docs/report_v2.pdf"
+      ],
+      "ranked": [
+        [
+          "docs/report_v2.pdf",
+          0.01639344262295082
+        ],
+        [
+          "docs/report_v3.pdf",
+          0.016129032258064516
+        ],
+        [
+          "docs/lease_agreement.pdf",
+          0.015873015873015872
+        ],
+        [
+          "docs/resume_full.pdf",
+          0.015625
+        ],
+        [
+          "docs/resume_short.pdf",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-06",
+      "kind": "multi_step",
+      "request": "find the lease agreement and check how long the notice period is",
+      "expected": [
+        "docs/lease_agreement.pdf"
+      ],
+      "ranked": [
+        [
+          "docs/lease_agreement.pdf",
+          0.03278688524590164
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-08",
+      "kind": "multi_step",
+      "request": "show me what's in the downloads folder and open the outbound boarding pass",
+      "expected": [
+        "downloads",
+        "downloads/boarding-pass-outbound.pdf"
+      ],
+      "ranked": [
+        [
+          "downloads/boarding-pass-outbound.pdf",
+          0.01639344262295082
+        ],
+        [
+          "downloads/boarding-pass-return.pdf",
+          0.016129032258064516
+        ],
+        [
+          "downloads",
+          0.015873015873015872
+        ],
+        [
+          "downloads/attachment_3.txt",
+          0.015625
+        ],
+        [
+          "downloads/invoice_1042.pdf",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-10",
+      "kind": "multi_step",
+      "request": "list the notes folder, then read me the old notes file",
+      "expected": [
+        "notes",
+        "notes/notes_old.txt"
+      ],
+      "ranked": [
+        [
+          "notes/notes_old.txt",
+          0.01639344262295082
+        ],
+        [
+          "notes/notes.txt",
+          0.016129032258064516
+        ],
+        [
+          "docs/grocery list.txt",
+          0.015873015873015872
+        ],
+        [
+          "notes",
+          0.015625
+        ],
+        [
+          "docs/meeting-notes-2026-03.md",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "3": false,
+        "5": true
+      }
+    },
+    {
+      "id": "multi_step-12",
+      "kind": "multi_step",
+      "request": "read me the foo todo and then open rename_photos.py, I want to start on it",
+      "expected": [
+        "projects/foo/todo.txt",
+        "projects/foo/rename_photos.py"
+      ],
+      "ranked": [
+        [
+          "projects/foo/rename_photos.py",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/todo.txt",
+          0.016129032258064516
+        ],
+        [
+          "projects/bar/todo.txt",
+          0.015873015873015872
+        ],
+        [
+          "projects/foo",
+          0.015625
+        ],
+        [
+          "projects/foo/README.md",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "ambiguous-02",
+      "kind": "ambiguous",
+      "request": "open the config file",
+      "expected": [
+        "projects/bar/config.json",
+        "projects/foo/config.json"
+      ],
+      "ranked": [
+        [
+          "projects/bar/config.json",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/todo.txt",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/config.json",
+          0.016129032258064516
+        ],
+        [
+          "downloads/printer-setup-guide.txt",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [
+        "projects/bar/config.json",
+        "projects/foo/config.json"
+      ],
+      "hits": {
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "ambiguous-04",
+      "kind": "ambiguous",
+      "request": "I need my boarding pass, open it quick",
+      "expected": [
+        "downloads/boarding-pass-outbound.pdf",
+        "downloads/boarding-pass-return.pdf"
+      ],
+      "ranked": [
+        [
+          "downloads/boarding-pass-outbound.pdf",
+          0.01639344262295082
+        ],
+        [
+          "downloads/boarding-pass-return.pdf",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [
+        "downloads/boarding-pass-outbound.pdf",
+        "downloads/boarding-pass-return.pdf"
+      ],
+      "hits": {
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "ambiguous-06",
+      "kind": "ambiguous",
+      "request": "what's still on the project todo list?",
+      "expected": [
+        "projects/bar/todo.txt",
+        "projects/foo/todo.txt"
+      ],
+      "ranked": [
+        [
+          "projects",
+          0.01639344262295082
+        ],
+        [
+          "projects/bar/todo.txt",
+          0.016129032258064516
+        ],
+        [
+          "projects/foo/todo.txt",
+          0.015873015873015872
+        ],
+        [
+          "docs/grocery list.txt",
+          0.015625
+        ],
+        [
+          "projects/bar",
+          0.015384615384615385
+        ]
+      ],
+      "tied": [
+        "projects/bar/todo.txt",
+        "projects/foo/todo.txt"
+      ],
+      "hits": {
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "ambiguous-08",
+      "kind": "ambiguous",
+      "request": "read the bugdet to me",
+      "expected": [
+        "docs/budget_holiday.csv",
+        "docs/budget_household.csv"
+      ],
+      "ranked": [
+        [
+          "projects/bar/README.md",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/README.md",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [
+        "projects/bar/README.md",
+        "projects/foo/README.md"
+      ],
+      "hits": {
+        "3": false,
+        "5": false
+      }
+    },
+    {
+      "id": "content-02",
+      "kind": "content",
+      "request": "where's the best man speech I wrote?",
+      "expected": [
+        "docs/draft2.txt"
+      ],
+      "ranked": [
+        [
+          "docs/draft2.txt",
+          0.01639344262295082
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "content-04",
+      "kind": "content",
+      "request": "when is the cat's booster due?",
+      "expected": [
+        "downloads/attachment_3.txt"
+      ],
+      "ranked": [
+        [
+          "downloads/attachment_3.txt",
+          0.01639344262295082
+        ]
+      ],
+      "tied": [],
+      "hits": {
+        "1": true,
+        "3": true,
+        "5": true
+      }
+    },
+    {
+      "id": "content-06",
+      "kind": "content",
+      "request": "read me the story about us falling out of the canoe",
+      "expected": [
+        "docs/draft2.txt"
+      ],
+      "ranked": [
+        [
+          "projects/bar/README.md",
+          0.01639344262295082
+        ],
+        [
+          "projects/foo/README.md",
+          0.016129032258064516
+        ]
+      ],
+      "tied": [
+        "projects/bar/README.md",
+        "projects/foo/README.md"
+      ],
+      "hits": {
+        "1": false,
+        "3": false,
+        "5": false
+      }
+    }
+  ]
+}

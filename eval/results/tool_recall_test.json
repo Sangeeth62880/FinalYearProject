@@ -1,0 +1,612 @@
+{
+  "stage": "tool_recall",
+  "split": "test",
+  "extra_tools": 0,
+  "tools": [
+    "list_files",
+    "find_files",
+    "read_file",
+    "open_file"
+  ],
+  "summary": {
+    "recall_at_k": {
+      "overall": {
+        "@1": {
+          "count": 14,
+          "of": 27,
+          "rate": 0.5185185185185185
+        },
+        "@2": {
+          "count": 21,
+          "of": 27,
+          "rate": 0.7777777777777778
+        },
+        "@3": {
+          "count": 27,
+          "of": 27,
+          "rate": 1.0
+        }
+      },
+      "single": {
+        "@1": {
+          "count": 9,
+          "of": 12,
+          "rate": 0.75
+        },
+        "@2": {
+          "count": 10,
+          "of": 12,
+          "rate": 0.8333333333333334
+        },
+        "@3": {
+          "count": 12,
+          "of": 12,
+          "rate": 1.0
+        }
+      },
+      "multi_step": {
+        "@1": {
+          "count": 0,
+          "of": 6,
+          "rate": 0.0
+        },
+        "@2": {
+          "count": 3,
+          "of": 6,
+          "rate": 0.5
+        },
+        "@3": {
+          "count": 6,
+          "of": 6,
+          "rate": 1.0
+        }
+      },
+      "ambiguous": {
+        "@1": {
+          "count": 4,
+          "of": 4,
+          "rate": 1.0
+        },
+        "@2": {
+          "count": 4,
+          "of": 4,
+          "rate": 1.0
+        },
+        "@3": {
+          "count": 4,
+          "of": 4,
+          "rate": 1.0
+        }
+      },
+      "not_found": {
+        "@1": {
+          "count": 0,
+          "of": 2,
+          "rate": 0.0
+        },
+        "@2": {
+          "count": 2,
+          "of": 2,
+          "rate": 1.0
+        },
+        "@3": {
+          "count": 2,
+          "of": 2,
+          "rate": 1.0
+        }
+      },
+      "content": {
+        "@1": {
+          "count": 1,
+          "of": 3,
+          "rate": 0.3333333333333333
+        },
+        "@2": {
+          "count": 2,
+          "of": 3,
+          "rate": 0.6666666666666666
+        },
+        "@3": {
+          "count": 3,
+          "of": 3,
+          "rate": 1.0
+        }
+      }
+    },
+    "several_expected_tools": 6
+  },
+  "requests": [
+    {
+      "id": "single-02",
+      "kind": "single",
+      "request": "could you open resume_full.pdf",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-04",
+      "kind": "single",
+      "request": "bring up my cover letter please",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-06",
+      "kind": "single",
+      "request": "open invoice 1057",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-08",
+      "kind": "single",
+      "request": "open the houshold budget",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-10",
+      "kind": "single",
+      "request": "remind me what we agreed in the March meeting notes",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "find_files",
+        "list_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-12",
+      "kind": "single",
+      "request": "read me the todo for the bar project",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-14",
+      "kind": "single",
+      "request": "what am I doing on Thursday according to the workout plan?",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "single-16",
+      "kind": "single",
+      "request": "read out notes.txt",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "find_files",
+        "list_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-18",
+      "kind": "single",
+      "request": "where's my list of gift ideas",
+      "expected": [
+        "find_files"
+      ],
+      "ranked": [
+        "list_files",
+        "read_file",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "single-20",
+      "kind": "single",
+      "request": "which folder is sensor_log.csv in?",
+      "expected": [
+        "find_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-22",
+      "kind": "single",
+      "request": "show me everything in the notes folder",
+      "expected": [
+        "list_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "single-24",
+      "kind": "single",
+      "request": "what files are in the foo project folder?",
+      "expected": [
+        "list_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-02",
+      "kind": "multi_step",
+      "request": "hunt down the holiday budjet and then open it",
+      "expected": [
+        "find_files",
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-04",
+      "kind": "multi_step",
+      "request": "where is report_v2.pdf? open it once you've found it",
+      "expected": [
+        "find_files",
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-06",
+      "kind": "multi_step",
+      "request": "find the lease agreement and check how long the notice period is",
+      "expected": [
+        "find_files",
+        "read_file"
+      ],
+      "ranked": [
+        "find_files",
+        "list_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-08",
+      "kind": "multi_step",
+      "request": "show me what's in the downloads folder and open the outbound boarding pass",
+      "expected": [
+        "list_files",
+        "open_file"
+      ],
+      "ranked": [
+        "list_files",
+        "open_file",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-10",
+      "kind": "multi_step",
+      "request": "list the notes folder, then read me the old notes file",
+      "expected": [
+        "list_files",
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "multi_step-12",
+      "kind": "multi_step",
+      "request": "read me the foo todo and then open rename_photos.py, I want to start on it",
+      "expected": [
+        "read_file",
+        "open_file"
+      ],
+      "ranked": [
+        "read_file",
+        "open_file",
+        "find_files"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "ambiguous-02",
+      "kind": "ambiguous",
+      "request": "open the config file",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "ambiguous-04",
+      "kind": "ambiguous",
+      "request": "I need my boarding pass, open it quick",
+      "expected": [
+        "open_file"
+      ],
+      "ranked": [
+        "open_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "ambiguous-06",
+      "kind": "ambiguous",
+      "request": "what's still on the project todo list?",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "ambiguous-08",
+      "kind": "ambiguous",
+      "request": "read the bugdet to me",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "not_found-02",
+      "kind": "not_found",
+      "request": "do I have a copy of the car insurance policy anywhere?",
+      "expected": [
+        "find_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "not_found-04",
+      "kind": "not_found",
+      "request": "look for my Spanish flashcards",
+      "expected": [
+        "find_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "content-02",
+      "kind": "content",
+      "request": "where's the best man speech I wrote?",
+      "expected": [
+        "find_files"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": true,
+        "3": true
+      }
+    },
+    {
+      "id": "content-04",
+      "kind": "content",
+      "request": "when is the cat's booster due?",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "list_files",
+        "find_files",
+        "read_file"
+      ],
+      "hits": {
+        "1": false,
+        "2": false,
+        "3": true
+      }
+    },
+    {
+      "id": "content-06",
+      "kind": "content",
+      "request": "read me the story about us falling out of the canoe",
+      "expected": [
+        "read_file"
+      ],
+      "ranked": [
+        "read_file",
+        "list_files",
+        "find_files"
+      ],
+      "hits": {
+        "1": true,
+        "2": true,
+        "3": true
+      }
+    }
+  ]
+}
