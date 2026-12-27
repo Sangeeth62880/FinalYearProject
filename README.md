@@ -3,7 +3,7 @@
 An offline personal assistant for Linux laptops, built around a small local LLM. The model only
 proposes tool calls; plain code verifies and executes them.
 
-Status: Phase 0 (skeleton, shared types, configuration and path safety). The assistant, eval and
+Status: Phase 1 (file tools and tool registry, on top of Phase 0). The assistant, eval and
 `validate_data` commands below do nothing useful yet. See [AGENTS.md](AGENTS.md) for the full
 design, contracts and configuration variables.
 
