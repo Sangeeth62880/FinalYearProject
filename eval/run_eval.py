@@ -19,10 +19,13 @@ from assistant.context.file_retrieval import (
     RetrievalConfig,
     candidate_files,
 )
+from assistant.paths import ensure_inside_roots
 
 EVAL_DIR = Path(__file__).resolve().parent
 REQUESTS_FILE = EVAL_DIR / "requests.json"
-FIXTURE_HOME = EVAL_DIR / "fixtures" / "home"
+FIXTURES_DIR = EVAL_DIR / "fixtures"
+FIXTURE_HOME = FIXTURES_DIR / "home"
+FIXTURE_MEMORIES = FIXTURES_DIR / "memories.jsonl"
 RESULTS_DIR = EVAL_DIR / "results"
 
 SPLITS = ("dev", "test", "all")
@@ -49,6 +52,23 @@ def load_items(file: Path, split: str) -> list[dict]:
     """Return the labelled requests of one split, or of both for "all"."""
     items = json.loads(file.read_text(encoding="utf-8"))
     return [item for item in items if split in ("all", item["split"])]
+
+
+def copy_memories(home: Path, target: Path, source: Path = FIXTURE_MEMORIES) -> None:
+    """Write the seed memories to `target`, with their paths made absolute below `home`.
+
+    `home` is a temporary copy of the fixture home, and `target` a file outside it. Raises
+    PermissionError if `target` is in the fixtures or a path leaves `home`.
+    """
+    if target.resolve().is_relative_to(FIXTURES_DIR):
+        raise PermissionError("the fixtures are read-only")
+    home = home.resolve()
+    records = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
+    for record in records:
+        if record["path"] is not None:
+            record["path"] = str(ensure_inside_roots(home / record["path"], [home]))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
 
 
 def file_outcome(item: dict, index: FileIndex, home: Path, config: RetrievalConfig) -> FileOutcome:

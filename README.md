@@ -3,8 +3,8 @@
 An offline personal assistant for Linux laptops, built around a small local LLM. The model only
 proposes tool calls; plain code verifies and executes them.
 
-Status: Phase 4 (path aliases, after file retrieval and the `file_recall` eval stage). The assistant and
-the other `run_eval` stages below do not work yet. See [AGENTS.md](AGENTS.md) for the
+Status: Phase 5 (the memory store, after path aliases and file retrieval). The assistant and the
+`run_eval` stages other than `file_recall` do not work yet. See [AGENTS.md](AGENTS.md) for the
 full design, contracts and configuration variables.
 
 ## Commands
