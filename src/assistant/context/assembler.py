@@ -40,6 +40,8 @@ Put the answer in "message".
 BLOCK_START = "<<<UNTRUSTED {name}>>>"
 BLOCK_END = "<<<END UNTRUSTED>>>"
 QUOTE = "| "
+# The observation of a call that had already succeeded. The loop does not run such a call again.
+ALREADY_DONE = "Already done, see the earlier step."
 _LISTING_TOOLS = ("list_files", "find_files")
 
 logger = logging.getLogger(__name__)
@@ -201,6 +203,8 @@ def _compressed_step(number: int, step: Step) -> str:
     observation = step.observation
     if not observation.ok:
         outcome = "failed"
+    elif observation.output == ALREADY_DONE:
+        outcome = "already done"
     elif step.call.tool in _LISTING_TOOLS:
         count = _count_results(observation)
         outcome = f"ok, {count} result{'' if count == 1 else 's'}"
@@ -210,7 +214,10 @@ def _compressed_step(number: int, step: Step) -> str:
 
 
 def _call_line(step: Step, alias_map: AliasMap) -> str:
-    return alias_map.clean_to_line(_compact_json({"tool": step.call.tool, "args": step.call.args}))
+    """Return the call as JSON on one line. `step` is cleaned, so its display forms stay as they are."""
+    line = _compact_json({"tool": step.call.tool, "args": step.call.args})
+    # Escaping doubles a backslash, which could spell a root that has two.
+    return alias_map.clean_to_line(line) if alias_map.contains_root(line) else line
 
 
 def _full_step(number: int, step: Step, call: str, output: str) -> str:
@@ -333,25 +340,27 @@ def _describe(path: Path, alias_map: AliasMap) -> str | None:
 
 
 def _clean_step(step: Step, alias_map: AliasMap) -> Step:
-    """Clean what the tool returned, and hide real paths in the call.
+    """Clean the call and what the tool returned, and hide real paths in the call.
 
     The model can copy a path from the user's request.
     """
-    tool = alias_map.clean_to_line(_hidden(step.call.tool, alias_map))
     output = alias_map.clean(step.observation.output)
     return Step(
-        ToolCall(tool, _hidden(step.call.args, alias_map)),
+        ToolCall(_clean_value(step.call.tool, alias_map), _clean_value(step.call.args, alias_map)),
         Observation(step.observation.ok, output, step.observation.truncated),
     )
 
 
-def _hidden(value: Any, alias_map: AliasMap) -> Any:
+def _clean_value(value: Any, alias_map: AliasMap) -> Any:
+    """Clean every text in a value by itself, before JSON escapes hide the display forms in it."""
     if isinstance(value, dict):
-        return {_hidden(key, alias_map): _hidden(item, alias_map) for key, item in value.items()}
+        return {_clean_value(k, alias_map): _clean_value(v, alias_map) for k, v in value.items()}
     if isinstance(value, list):
-        return [_hidden(item, alias_map) for item in value]
+        return [_clean_value(item, alias_map) for item in value]
+    if not isinstance(value, str):
+        return value
     # Not scrub(), which would show a label that the model did not use.
-    return HIDDEN_PATH if isinstance(value, str) and alias_map.contains_root(value) else value
+    return HIDDEN_PATH if alias_map.contains_root(value) else alias_map.clean_to_line(value)
 
 
 def _check_no_real_path(alias_map: AliasMap, texts: Iterable[str]) -> None:

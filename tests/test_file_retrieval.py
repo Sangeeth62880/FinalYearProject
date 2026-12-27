@@ -1,5 +1,6 @@
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,8 @@ from assistant.context.file_retrieval import (
     FileIndex,
     RetrievalConfig,
     candidate_files,
+    mentions,
+    named_paths,
 )
 from assistant.tools.registry import build_registry
 
@@ -430,3 +433,32 @@ def test_find_files_with_a_query_without_words(root):
     make(root, "a.txt", "---")
     assert find(root, "!!") == []
     assert find(root, "---") == ["---"]
+
+
+# Names in a request
+
+
+@pytest.mark.parametrize(("request_text", "phrase", "expected"), [
+    ("open My  RESUME now", "my resume", True), ("my resume", " my\tresume ", True),
+    ("open my resumes", "my resume", False), ("open my resume_full", "my resume", False),
+    ("open my resume.pdf", "my resume", False), ("is this my resume?", "my resume", True),
+    ("open the resume", "my resume", False), ("tummy resume", "my resume", False),
+])
+def test_mentions(request_text, phrase, expected):
+    assert mentions(request_text, phrase) is expected
+
+
+@pytest.mark.parametrize(("request_text", "expected"), [
+    ("open the plan", []),
+    ("open plan.pdf", ["/h/w/plan.pdf", "/h/w/old/plan.pdf", "/h/x/w/plan.pdf"]),
+    ("open old/plan.pdf", ["/h/w/old/plan.pdf"]),
+    ("open OLD/Plan.pdf, please", ["/h/w/old/plan.pdf"]),
+    ("open w/plan.pdf", ["/h/w/plan.pdf", "/h/x/w/plan.pdf"]),
+    ("open /h/w/plan.pdf.", ["/h/w/plan.pdf"]),
+    ("open x/w/plan.pdf", ["/h/x/w/plan.pdf"]),
+    ("open x/w/plan.pdf and old/plan.pdf", ["/h/w/old/plan.pdf", "/h/x/w/plan.pdf"]),
+    ("open my plan.pdf", ["/h/my plan.pdf"]),
+])
+def test_named_paths(request_text, expected):
+    names = ("/h/w/plan.pdf", "/h/w/old/plan.pdf", "/h/x/w/plan.pdf", "/h/my plan.pdf")
+    assert named_paths(request_text, map(Path, names)) == set(map(Path, expected))

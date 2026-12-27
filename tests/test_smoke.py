@@ -35,6 +35,8 @@ def test_expected_modules_are_present():
     assert {f"assistant.{name}" for name in expected} <= set(MODULES)
 
 
-def test_cli_is_not_implemented(capsys):
-    assert cli.main() == 1
-    assert capsys.readouterr().out == "not implemented\n"
+def test_cli_without_a_request_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as error:
+        cli.main([])
+    assert error.value.code == 2
+    assert "a request is required" in capsys.readouterr().err

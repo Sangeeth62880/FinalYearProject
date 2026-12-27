@@ -152,6 +152,26 @@ def search_files(
     return complete or [path for path, kept, found in files if kept and any(found)]
 
 
+def mentions(request: str, phrase: str) -> bool:
+    """Return True if `phrase` is in `request` as whole words, in any case and spacing."""
+    words, text = (_normalise_name(" ".join(part.split())) for part in (phrase, request))
+    return bool(_name_spans(words, text))
+
+
+def named_paths(request: str, paths: Iterable[Path]) -> set[Path]:
+    """Return those of `paths` that `request` names, by base name or with some of the folders.
+
+    "docs/a.txt" names /home/docs/a.txt, but not /home/docs/old/a.txt too, although "a.txt" is in it.
+    """
+    text = _normalise_name(request)
+    spans = {path: _longest_name_spans(path, text) for path in paths}
+    every_span = {span for found in spans.values() for span in found}
+    return {
+        path for path, found in spans.items()
+        if any(not _is_inside_another(span, every_span) for span in found)
+    }
+
+
 def _ranked(
     request: str,
     entries: tuple[IndexEntry, ...],
@@ -245,12 +265,19 @@ def _uniquely_named(request: str, entries: tuple[IndexEntry, ...]) -> set[int]:
             files.setdefault(_normalise_name(entry.path.name), []).append(i)
     spans = [(span, name) for name in files if name in text for span in _name_spans(name, text)]
     # "grocery list.txt" does not also name "list.txt".
-    named = {
-        name
-        for (start, end), name in spans
-        if not any(s <= start and end <= e and (s, e) != (start, end) for (s, e), _ in spans)
-    }
+    every_span = {span for span, _ in spans}
+    named = {name for span, name in spans if not _is_inside_another(span, every_span)}
     return {files[name][0] for name in named if len(files[name]) == 1}
+
+
+def _longest_name_spans(path: Path, text: str) -> list[tuple[int, int]]:
+    """Find `path` in `text` with as many of its folders as are there."""
+    names = (str(Path(*path.parts[start:])) for start in range(len(path.parts)))
+    return next(filter(None, (_name_spans(_normalise_name(name), text) for name in names)), [])
+
+
+def _is_inside_another(span: tuple[int, int], spans: Iterable[tuple[int, int]]) -> bool:
+    return any(s <= span[0] and span[1] <= e and (s, e) != span for s, e in spans)
 
 
 def _normalise_name(text: str) -> str:

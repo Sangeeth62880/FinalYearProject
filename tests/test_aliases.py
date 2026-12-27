@@ -452,3 +452,13 @@ def test_file_contents_cannot_issue_labels(root, aliases):
     for label in ("File 9", "File 9 (a.txt)"):
         with pytest.raises(UnknownAlias):
             aliases.resolve(label)
+
+
+def test_shown_in(tmp_path):
+    root = tmp_path.resolve()
+    aliases = AliasMap([root])
+    paths = [root / "b.txt", root / "a.txt", root / "c.txt"]
+    aliases.register_all(paths)
+    text = "File 12 (b.txt), File 2 (a.txt), File 1 (x.txt) and File 3"
+    assert aliases.shown_in(text) == (paths[1],)
+    assert aliases.shown_in(" ".join(map(aliases.describe, reversed(paths)))) == tuple(paths)

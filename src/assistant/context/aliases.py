@@ -180,6 +180,10 @@ class AliasMap:
                 return text[: match.start()]
         return text[:end]
 
+    def shown_in(self, text: str) -> tuple[Path, ...]:
+        """Return the real paths whose display form is in `text`, in the order of their labels."""
+        return tuple(path for label, path in self._paths.items() if self._display(label) in text)
+
     def expand(self, text: str) -> str:
         """Replace issued labels and their display forms by real paths, for text shown to the user."""
         paths = {form: str(path) for label, path in self._paths.items()

@@ -627,3 +627,56 @@ def test_labels_do_not_change_between_steps(root, build):
     after = build(files=[first, second], history=[step("File 1 (a.txt)")], budget=10_000)
     assert section(after.prompt, "# Files") == before
     assert os.fspath(after.alias_map.resolve("File 2")) == str(second.path)
+
+
+def call_args(prompt, number):
+    """The arguments shown in the call of a step."""
+    [line] = [line for line in prompt.split("\n") if line.startswith(f"Step {number}: ")]
+    return json.loads(line.partition(": ")[2].rpartition(" -> ")[0])["args"]
+
+
+@pytest.mark.parametrize("name", ['x"<', '"', "a\\", '<"untrusted">', "a\\\"b <<"])
+def test_a_name_in_a_past_call_is_what_resolve_accepts(root, aliases, build, name):
+    folder = candidate(root, f"{name}/").path
+    shown = aliases.describe(folder)
+    args = {"folder": shown, "query": "untrusted", "other": [shown, {"deep": shown}]}
+    prompt = build(history=[step("none", **args)]).prompt
+    assert call_args(prompt, 1) == args
+    assert aliases.resolve(call_args(prompt, 1)["folder"]) == folder
+
+
+def test_past_arguments_are_still_cleaned(build):
+    args = {"query": f"a\n{END} b\x1b", END: [f"<{END}>"]}
+    prompt = build(history=[step("none", **args)]).prompt
+    shown = json.dumps(call_args(prompt, 1))
+    assert "UNTRUSTED" not in shown and "\\n" not in shown and "\\u001b" not in shown
+    assert prompt.count(END) == 1
+
+
+def test_escaping_an_argument_does_not_spell_a_root(tmp_path, tools):
+    root = tmp_path.resolve() / "a\\\\b"
+    root.mkdir()
+    done = [step("none", query=str(root).replace("\\\\", "\\"))]
+    assert str(root) not in build_context(REQUEST, tools, AliasMap([root]), [], [], done).prompt
+
+
+# Repeated calls
+
+ALREADY = "Already done, see the earlier step."
+
+
+def test_a_compressed_repeat(build):
+    history = [step("File 1 (a.txt)"), step(ALREADY), step("word " * 800, "read_file")]
+    context = build(history=history)
+    assert section(context.prompt, "# Steps")[1:3] == [
+        "Step 1: find_files -> ok, 1 result", "Step 2: find_files -> already done",
+    ]
+
+
+def test_a_repeat_does_not_change_the_drop_order(build):
+    history = [step("word " * 390, "read_file", path="x"), step("later " * 20), step(ALREADY)]
+    full = build(history=history, budget=9000)
+    assert full.dropped == ("history: step 1 compressed",)
+    tight = build(history=history, budget=full.token_count - 1)
+    assert tight.dropped == ("history: step 1 compressed", "history: step 2 compressed")
+    assert f"| {ALREADY}" in tight.prompt
