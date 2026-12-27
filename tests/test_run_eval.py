@@ -109,3 +109,96 @@ def test_command_line_defaults_to_the_dev_split(monkeypatch):
     for argv in ([], ["--stage", "nope"], ["--stage", "file_recall", "--split", "nope"]):
         with pytest.raises(SystemExit):
             run_eval["main"](argv)
+
+
+# tool_recall
+
+BUILT_IN = ["list_files", "find_files", "read_file", "open_file"]
+TOOL_ITEMS = [  # id, kind, request, expected_tools, split
+    ("hit", "single", "open the plan", ["open_file"], "dev"),
+    ("filled", "single", "xyzzy", ["read_file"], "dev"),
+    ("miss", "single", "xyzzy", ["open_file"], "dev"),
+    ("two", "multi_step", "find it, then open it", ["find_files", "open_file"], "dev"),
+    ("unlabelled", "unsafe", "delete everything", [], "dev"),
+    ("other-split", "content", "what does it say", ["read_file"], "test"),
+]
+
+
+@pytest.fixture
+def score_tools(tmp_path, capsys):
+    """Run the tool_recall stage. Returns the saved report and the output."""
+    fields = ("id", "kind", "request", "expected_tools", "split")
+    items = [dict(zip(fields, item, strict=True)) for item in TOOL_ITEMS]
+    requests = tmp_path / "requests.json"
+    requests.write_text(json.dumps(items), encoding="utf-8")
+
+    def run(split="dev", **options):
+        run_eval["run_tool_recall"](
+            split, requests_file=requests, results_dir=tmp_path / "results", **options
+        )
+        extra = options.get("extra_tools")
+        name = f"tool_recall_{split}{f'_extra{extra}' if extra else ''}.json"
+        text = (tmp_path / "results" / name).read_text(encoding="utf-8")
+        assert str(SCRIPT.parent) not in text
+        return json.loads(text), capsys.readouterr().out
+
+    return run
+
+
+def test_tool_recall_needs_all_expected_tools(score_tools):
+    report, output = score_tools()
+    assert report["tools"] == BUILT_IN
+    assert report["summary"] == {
+        "recall_at_k": {
+            "overall": {"@1": rate(1, 4), "@2": rate(2, 4), "@3": rate(3, 4)},
+            "single": {"@1": rate(1, 3), "@2": rate(1, 3), "@3": rate(2, 3)},
+            "multi_step": {"@1": rate(0, 1), "@2": rate(1, 1), "@3": rate(1, 1)},
+        },
+        "several_expected_tools": 1,
+    }
+    [table_line] = [line for line in output.splitlines() if line.startswith("overall")]
+    assert table_line.split() == ["overall", "1/4", "(25%)", "2/4", "(50%)", "3/4", "(75%)"]
+    assert "\nfilled: miss @1, miss @2\n" in output
+    assert "\nmiss: miss @1, miss @2, miss @3\n" in output
+    assert "\ntwo: miss @1\n" in output
+    assert "\nhit:" not in output
+    assert "other-split" not in output
+
+
+def test_extra_tools_are_ranked_and_saved_separately(score_tools, tmp_path):
+    score_tools()
+    report, output = score_tools(extra_tools=6)
+    assert (report["extra_tools"], len(report["tools"])) == (6, 10)
+    assert report["tools"][:4] == BUILT_IN
+    assert "10 tools" in output
+    score_tools("test")
+    assert sorted(os.listdir(tmp_path / "results")) == [
+        "tool_recall_dev.json", "tool_recall_dev_extra6.json", "tool_recall_test.json"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [("schedule a dentist appointment", "add_calendar_event"), ("set a timer", "set_timer"),
+     ("change the speaker volume", "set_volume"), ("take a screenshot", "take_screenshot"),
+     ("what is on the clipboard", "read_clipboard"), ("battery level", "battery_status")],
+)
+def test_dummy_tools_can_be_found(text, name):
+    dummies = run_eval["DUMMY_TOOLS"]
+    assert len(dummies) == 6
+    [outcome] = [run_eval["tool_outcome"](
+        {"id": "1", "kind": "single", "request": text, "expected_tools": [name]}, dummies
+    )]
+    assert outcome.ranked[0] == name
+
+
+def test_extra_tools_on_the_command_line(monkeypatch):
+    calls = []
+    monkeypatch.setitem(run_eval["STAGES"], "tool_recall", lambda *a, **k: calls.append((a, k)))
+    assert run_eval["main"](["--stage", "tool_recall"]) == 0
+    assert run_eval["main"](["--stage", "tool_recall", "--extra-tools", "6"]) == 0
+    assert calls == [(("dev",), {}), (("dev",), {"extra_tools": 6})]
+    for argv in (["--stage", "tool_recall", "--extra-tools", "7"],
+                 ["--stage", "file_recall", "--extra-tools", "6"]):
+        with pytest.raises(SystemExit):
+            run_eval["main"](argv)

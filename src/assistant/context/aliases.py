@@ -49,6 +49,15 @@ class AliasMap:
         # Every spelling a path was given in, because tools print links as links.
         self._spellings: dict[str, Path] = {}
 
+    @property
+    def roots(self) -> tuple[Path, ...]:
+        """The resolved roots, in the order they were given."""
+        return self._roots
+
+    def contains_root(self, text: str) -> bool:
+        """Return True if any root is anywhere in `text`, in any spelling it was given in."""
+        return any(root in text for root in self._root_texts)
+
     def alias_for(self, path: str | Path) -> str:
         """Return the label of `path`, issuing one on first use.
 
