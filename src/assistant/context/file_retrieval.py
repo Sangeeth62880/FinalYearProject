@@ -121,13 +121,11 @@ def candidate_files(
     `now` is a timestamp in seconds, by default the current time. `tied` is computed before the
     cut to `k`, so it can hold more files than `candidates`.
     """
-    entries = index.entries
-    scores = _scores(request, entries, config, time.time() if now is None else now)
-    named = _uniquely_named(request, entries)
-    kept = [i for i, s in enumerate(scores) if i in named or (s > 0 and s >= config.min_score)]
-    kept.sort(key=lambda i: (i not in named, -scores[i], entries[i].path))
+    named = _uniquely_named(request, index.entries)
     ranked = [
-        FileCandidate(entries[i].path, entries[i].is_dir, scores[i], entries[i].mtime) for i in kept
+        FileCandidate(entry.path, entry.is_dir, score, entry.mtime)
+        for entry, score, kept in _ranked(request, index.entries, named, config, now)
+        if kept
     ]
     tied = () if named else _tied(ranked, config.tie_margin)
     return FileRetrieval(candidates=tuple(ranked[:k]), tied=tied)
@@ -140,18 +138,36 @@ def search_files(
     else those that match at least one.
 
     A word matches if it is in the file name or a parent folder name, is close to a word there, or
-    names the file type.
+    names the file type. Only partial matches can be left out for a low score.
     """
-    entries = {entry.path: entry for entry in index.entries}
-    ranked = candidate_files(query, index, k=len(entries), config=config).candidates
     words = tokenize(query)
-    matches = {
-        c.path: [_word_matches(word, entries[c.path], config) for word in words]
-        for c in ranked
-        if not c.is_dir
-    }
-    complete = [path for path, found in matches.items() if all(found)]
-    return complete or [path for path, found in matches.items() if any(found)]
+    named = _uniquely_named(query, index.entries)
+    files = [
+        (entry.path, kept, [_word_matches(word, entry, config) for word in words])
+        for entry, _, kept in _ranked(query, index.entries, named, config, None)
+        if not entry.is_dir
+    ]
+    # A query without words, such as "---", can still be a full file name.
+    complete = [path for path, kept, found in files if all(found) and (words or kept)]
+    return complete or [path for path, kept, found in files if kept and any(found)]
+
+
+def _ranked(
+    request: str,
+    entries: tuple[IndexEntry, ...],
+    named: set[int],
+    config: RetrievalConfig,
+    now: float | None,
+) -> list[tuple[IndexEntry, float, bool]]:
+    """Return every entry, best first, with its score and whether that is enough to keep it."""
+    scores = _scores(request, entries, config, time.time() if now is None else now)
+    order = sorted(
+        range(len(entries)), key=lambda i: (i not in named, -scores[i], entries[i].path)
+    )
+    return [
+        (entries[i], scores[i], i in named or (scores[i] > 0 and scores[i] >= config.min_score))
+        for i in order
+    ]
 
 
 def _scores(

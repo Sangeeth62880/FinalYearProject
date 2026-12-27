@@ -402,3 +402,31 @@ def test_find_files_ranks_by_recency_but_does_not_match_on_it(root):
 def test_find_files_by_type(root):
     make(root, "notes.md", "notes.txt")
     assert find(root, "markdown notes") == ["notes.md"]
+
+
+def test_words_just_below_the_similarity_limit_do_not_match(root):
+    make(root, "budget.txt", "planner.txt")
+    assert names(root, retrieve(root, "planet")) == []  # Similarity 0.36 to "planner".
+    assert find(root, "planet") == []
+    assert names(root, retrieve(root, "budgie")) == ["budget.txt"]  # Similarity 0.4.
+
+
+def test_find_files_keeps_full_matches_with_a_low_score(root):
+    low = "work/projects/2024/client acme/final version drafts/x.txt"
+    make(root, "work/a.txt", low, "b.txt", "c.txt", "d.txt")
+    assert low not in names(root, retrieve(root, "work", k=10))  # Below min_score.
+    assert find(root, "work") == ["work/a.txt", low]
+    # A typo in a folder name matches too, although only typos in file names add to the score.
+    assert find(root, "projcts") == [low]
+
+
+def test_find_files_leaves_out_partial_matches_with_a_low_score(root):
+    low = "work/projects/2024/client acme/final version drafts/x.txt"
+    make(root, "work/a.txt", low, "b.txt", "c.txt", "d.txt")
+    assert find(root, "work invoice") == ["work/a.txt"]
+
+
+def test_find_files_with_a_query_without_words(root):
+    make(root, "a.txt", "---")
+    assert find(root, "!!") == []
+    assert find(root, "---") == ["---"]
