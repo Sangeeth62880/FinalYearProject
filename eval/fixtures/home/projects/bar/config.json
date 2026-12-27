@@ -1,0 +1,6 @@
+{
+  "title": "Family Recipes",
+  "port": 8080,
+  "results_per_page": 20,
+  "allow_comments": false
+}

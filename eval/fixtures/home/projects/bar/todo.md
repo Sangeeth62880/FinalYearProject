@@ -1,0 +1,4 @@
+- [ ] resize photos before saving them
+- [ ] add a print view for recipes
+- [ ] let people sort by cooking time
+- [x] fix the broken search box

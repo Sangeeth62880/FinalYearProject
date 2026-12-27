@@ -1,0 +1,4 @@
+- put the sensor in a waterproof box
+- handle missing readings instead of crashing
+- draw a weekly temperature chart
+- ask Tomas for his spare power supply

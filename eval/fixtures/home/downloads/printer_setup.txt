@@ -1,0 +1,5 @@
+Setting up the Kestrel 210 printer
+1. Remove the orange tape and insert both ink cartridges.
+2. Hold the wireless button until the blue light blinks.
+3. On the laptop, choose Add Printer and pick Kestrel-210.
+4. Print a test page. If it is blank, clean the print heads from the menu.

@@ -1,0 +1,5 @@
+station_name: balcony
+interval_minutes: 5
+units: celsius
+sensor_pin: 4
+alert_below: 2
