@@ -1,0 +1,5 @@
+{
+  "name_pattern": "%Y-%m-%d_%H%M",
+  "extensions": ["jpg", "jpeg", "png"],
+  "recursive": false
+}

@@ -1,0 +1,5 @@
+Riverside Veterinary Clinic - record card
+Patient: Pixel, domestic shorthair cat, female, 4 years, 4.1 kg
+Vaccinated against flu and enteritis on 12 May.
+Booster due: 12 May next year.
+Advice: brush her teeth twice a week and weigh her every month.

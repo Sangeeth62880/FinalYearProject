@@ -3,9 +3,9 @@
 An offline personal assistant for Linux laptops, built around a small local LLM. The model only
 proposes tool calls; plain code verifies and executes them.
 
-Status: Phase 0 (skeleton, shared types, configuration and path safety). The assistant, eval and
-`validate_data` commands below do nothing useful yet. See [AGENTS.md](AGENTS.md) for the full
-design, contracts and configuration variables.
+Status: Phase 10 (content search). The assistant works from a request to an answer with a local Ollama
+model and finds files by name and by the text in them; `run_eval` measures it with `--content on|off`.
+See [AGENTS.md](AGENTS.md) for the full design, contracts and configuration variables.
 
 ## Commands
 

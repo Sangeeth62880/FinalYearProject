@@ -1,0 +1,6 @@
+{
+  "station": "balcony",
+  "interval_minutes": 10,
+  "units": "celsius",
+  "port": 8080
+}

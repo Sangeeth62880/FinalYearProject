@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterable
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 def ensure_inside_roots(path: Path, roots: Iterable[Path]) -> Path:
@@ -29,6 +32,15 @@ def is_hidden(path: Path, roots: Iterable[Path]) -> bool:
     resolved = ensure_inside_roots(path, roots)
     as_written = Path(os.path.abspath(Path(path).expanduser()))
     return _has_hidden_part(resolved, roots) or _has_hidden_part(as_written, roots)
+
+
+def is_visible(path: Path, roots: Iterable[Path]) -> bool:
+    """Return True if `path` is inside the roots and not hidden."""
+    try:
+        return not is_hidden(path, roots)
+    except PermissionError as exc:
+        logger.debug("skipped: %s", exc)
+        return False
 
 
 def _has_hidden_part(path: Path, roots: tuple[Path, ...]) -> bool:
