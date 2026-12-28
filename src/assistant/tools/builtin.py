@@ -251,7 +251,7 @@ OPEN_FILE = ToolSpec(
         "pull up the holiday photo so I can see it",
     ),
     parameters=_parameters(
-        {"path": {"type": "string", "description": "The file to open."}}, required=["path"]
+        {"path": {"type": "string", "description": "The file or folder to open."}}, required=["path"]
     ),
     risk="low",
     path_args=("path",),

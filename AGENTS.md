@@ -35,7 +35,9 @@ request -> retrieve -> build_context -> planner (LLM) -> resolve aliases -> veri
 -> ambiguity gate -> executor -> register paths and scrub -> observation -> next step
 
 The loop ends when the planner returns `action = "final"`, when the ambiguity gate asks the user
-a question, on an unrecoverable error, or after `MAX_STEPS` (default 5).
+a question, on an unrecoverable error, or after `MAX_STEPS` (default 5). If it stops at the step limit
+or on a call that was repeated twice, and a tool call has succeeded, the planner is first asked once more,
+without tools, for a `final` answer from the steps so far. Code puts a warning before that answer.
 
 ## Layout
 
@@ -101,7 +103,10 @@ Never put a `ToolResult` in a prompt. `Step.call` keeps the labels the model use
 ```
 
 - `tool` is restricted to an enum of the tool names shown on that step, plus null.
-- `action = "call"` requires a non-null `tool`. `action = "final"` requires a non-empty `message`.
+- `action = "call"` requires a non-null `tool`, and `args` that fit its `parameters`. Path arguments must be
+  labels that the model can see on that step, of the kind (file or folder) their description asks for.
+  A tool that needs a label is left out if there is none. For other actions `tool` is null, `args` empty.
+- `action = "final"` requires a non-empty `message`. It is the only action if no tools are shown.
 - `need_more_tools` retries that step once with the full tool list. Count every fallback.
   If the full list was already shown, end with a message saying no tool fits.
 

@@ -1,7 +1,8 @@
 """Manual check of the planner against a local model.
 
 Run `ASSISTANT_MODEL=qwen2.5:3b python scripts/try_planner.py`. It asks for the first step of ten
-labelled dev requests over the fixture files, and executes nothing.
+labelled dev requests over the fixture files, and executes nothing. Unlike in the assistant, the
+arguments are not limited to the shown labels, so this shows what the model writes by itself.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import json
 import logging
 import os
 import sys
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 from assistant.config import Config, ConfigError
@@ -40,7 +41,9 @@ def first_context(request: str, config: Config) -> Context:
     aliases = AliasMap(config.roots)
     files = candidate_files(request, FileIndex(config.roots), k=5, config=RETRIEVAL).candidates
     tools = select_tools(request, build_registry(config).all())
-    return build_context(request, tools, aliases, files, memories=[], history=[])
+    shown = build_context(request, tools, aliases, files, memories=[], history=[])
+    # A plain Context, so that the planner allows any arguments.
+    return Context(**{field.name: getattr(shown, field.name) for field in fields(Context)})
 
 
 def main() -> int:

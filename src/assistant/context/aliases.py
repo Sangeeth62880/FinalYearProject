@@ -6,6 +6,7 @@ untrusted, so a label is valid only if it was issued here, never because it appe
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -197,6 +198,16 @@ class AliasMap:
         """Return the real paths whose display form is in `text`, in the order of their labels."""
         return tuple(path for label, path in self._paths.items() if self._display(label) in text)
 
+    def labels_in(self, text: str, calls: str) -> dict[str, str]:
+        """Return the labels that can be seen in a prompt, each with its display form.
+
+        That is every label with its display form in `text` or `calls`, and every label that is alone
+        in quotes in `calls`, the calls so far as JSON. A bare "File 1" elsewhere is only text.
+        """
+        displays = {label: self._display(label) for label in self._paths}
+        return {label: display for label, display in displays.items()
+                if display in text or f'"{label}"' in calls or _in_json(display) in calls}
+
     def expand(self, text: str) -> str:
         """Replace issued labels and their display forms by real paths, for text shown to the user."""
         paths = {form: str(path) for label, path in self._paths.items()
@@ -217,6 +228,11 @@ class AliasMap:
 
     def _display(self, label: str) -> str:
         return f"{label} ({_safe_name(self._paths[label].name)})"
+
+
+def _in_json(text: str) -> str:
+    """Return `text` as it is written inside a JSON string, where quotes and backslashes are escaped."""
+    return json.dumps(text, ensure_ascii=False)[1:-1]
 
 
 def _clean_line(line: str) -> str:

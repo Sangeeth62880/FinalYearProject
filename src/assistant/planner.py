@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -19,12 +20,14 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 from assistant.config import Config, ConfigError
-from assistant.types import Context
+from assistant.context.assembler import StepContext
+from assistant.types import Context, ToolSpec
 
 ACTIONS = ("call", "final", "need_more_tools")
 PLANNER_ERROR = "planner error"
 TIMEOUT = (5, 120)  # Seconds to connect, and to wait for the whole reply.
 MAX_ATTEMPTS = 2
+NO_ARGS = {"type": "object", "properties": {}, "additionalProperties": False}
 NEARLY_FULL = 0.9  # Of num_ctx. Ollama refuses or, in some versions, cuts a longer prompt.
 
 logger = logging.getLogger(__name__)
@@ -56,38 +59,107 @@ class Planner(Protocol):
 
 
 def planner_schema(tool_names: Collection[str]) -> dict[str, Any]:
-    """Return the JSON schema of a plan that can use only the tools in `tool_names`.
+    """Return the JSON schema of a plan that can use only the tools in `tool_names`, with any args.
+
+    Without any tools, only a final answer is possible.
 
     "$ref" adds no rule. It is there for Ollama, which can sort "properties" by name and then makes
     the model write "args" before it has chosen a tool. A list keeps its order.
     """
+    schema = _flat_schema(ACTIONS if tool_names else ("final",), tool_names)
+    in_order = _in_order(schema["properties"])
+    return schema | {"$ref": "#/$defs/in_order", "$defs": {"in_order": in_order}}
+
+
+def step_schema(
+    tools: Sequence[ToolSpec], files: Sequence[str], folders: Sequence[str]
+) -> dict[str, Any]:
+    """Return the JSON schema of a plan for one step, with the args that fit each of `tools`.
+
+    A path argument can only be one of `files` or `folders`, the labels the model can see. A tool
+    that needs one cannot be called if there is none. Without `tools`, only a final answer is
+    possible.
+    """
+    text_or_null = {"type": ["string", "null"]}
+    args_of = {tool.name: args for tool in tools
+               if (args := _args_schema(tool, files, folders)) is not None}
+    plans = [_plan("call", name, args, text_or_null) for name, args in args_of.items()]
+    plans.append(_plan("final", None, NO_ARGS, {"type": "string", "minLength": 1}))
+    if tools:
+        plans.append(_plan("need_more_tools", None, NO_ARGS, text_or_null))
+    # Next to "properties", Ollama ignores "anyOf" but follows "$ref", and then only that. The rest
+    # says less, but gives clearer errors.
+    schema = _flat_schema(ACTIONS if tools else ("final",), args_of)
+    return schema | {"$ref": "#/$defs/plan", "$defs": {"plan": {"anyOf": plans}}}
+
+
+def _flat_schema(actions: Iterable[str], tool_names: Iterable[str]) -> dict[str, Any]:
+    """Return the format that every plan has, before the keys depend on each other."""
     properties = {
-        "action": {"type": "string", "enum": list(ACTIONS)},
+        "action": {"type": "string", "enum": list(actions)},
         "tool": {"type": ["string", "null"], "enum": [*tool_names, None]},
         "args": {"type": "object"},
         "message": {"type": ["string", "null"]},
     }
-    in_order = [
-        {"type": "object", "properties": {key: value}, "required": [key]}
-        for key, value in properties.items()
-    ]
     return {
         "type": "object",
         "properties": properties,
         "required": list(properties),
         "additionalProperties": False,
-        "$ref": "#/$defs/in_order",
-        "$defs": {"in_order": {"allOf": in_order}},
     }
 
 
-def parse_plan(raw: str, tool_names: Collection[str]) -> dict[str, Any]:
-    """Return the plan in `raw`. Raises PlannerError if it does not fit the contract."""
+def _in_order(properties: dict[str, Any]) -> dict[str, Any]:
+    return {"allOf": [
+        {"type": "object", "properties": {key: value}, "required": [key]}
+        for key, value in properties.items()
+    ]}
+
+
+def _plan(action: str, tool: str | None, args: dict, message: dict) -> dict[str, Any]:
+    """Return the schema of one kind of plan."""
+    return _in_order(
+        {"action": {"const": action}, "tool": {"const": tool}, "args": args, "message": message}
+    )
+
+
+def _args_schema(
+    tool: ToolSpec, files: Sequence[str], folders: Sequence[str]
+) -> dict[str, Any] | None:
+    """Return the parameters of the tool with labels for its paths. None if it lacks a label."""
+    properties = dict(tool.parameters.get("properties", {}))
+    for name in tool.path_args:
+        labels = _labels_for(properties.pop(name, {}), files, folders)
+        if labels:
+            properties[name] = {"type": "string", "enum": labels}
+        elif name in tool.parameters.get("required", ()):
+            return None
+    return {**tool.parameters, "properties": properties, "additionalProperties": False}
+
+
+def _labels_for(parameter: dict, files: Sequence[str], folders: Sequence[str]) -> list[str]:
+    """Return the labels of the kind that the description asks for, or all if it does not say."""
+    description = parameter.get("description", "")
+    file = re.search(r"\bfiles?\b", description, re.IGNORECASE)
+    folder = re.search(r"\b(?:folders?|director(?:y|ies))\b", description, re.IGNORECASE)
+    if bool(file) == bool(folder):
+        return [*files, *folders]
+    return list(files if file else folders)
+
+
+def parse_plan(
+    raw: str, tool_names: Collection[str], schema: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return the plan in `raw`. Raises PlannerError if it does not fit the contract.
+
+    `schema` is that of `planner_schema(tool_names)` if it is not given.
+    """
     try:
         plan = json.loads(raw, parse_float=_finite, parse_constant=_finite)
     except (TypeError, ValueError, RecursionError) as exc:
         raise PlannerError("the reply is not JSON") from exc
-    error = next(Draft202012Validator(planner_schema(tool_names)).iter_errors(plan), None)
+    validator = Draft202012Validator(planner_schema(tool_names) if schema is None else schema)
+    error = next(validator.iter_errors(plan), None)
     if error is not None:
         raise PlannerError(_describe(error))
     if plan["action"] == "call" and plan["tool"] is None:
@@ -124,7 +196,7 @@ class OllamaPlanner:
             try:
                 reply = self._ask(body)
                 prompt_tokens = _prompt_tokens(reply)
-                plan = parse_plan(_content(reply), context.tool_names)
+                plan = parse_plan(_content(reply), context.tool_names, body["format"])
             except PlannerError as exc:
                 logger.warning("planner attempt %d: %s", attempts, exc)
             except requests.RequestException as exc:
@@ -152,7 +224,7 @@ class OllamaPlanner:
             "stream": False,
             # Thinking models think by default. Models that cannot think accept False too.
             "think": False,
-            "format": planner_schema(context.tool_names),
+            "format": _schema_for(context),
             "options": {"temperature": 0, "num_ctx": self._num_ctx},
         }
 
@@ -178,7 +250,10 @@ class OllamaPlanner:
 
 
 class FakePlanner:
-    """Returns scripted plans in order, for tests. `contexts` has every context it was given."""
+    """Returns scripted plans in order, for tests. `contexts` has every context it was given.
+
+    It accepts any arguments, unlike OllamaPlanner, so that tests can reach the checks behind it.
+    """
 
     def __init__(self, responses: Iterable[dict[str, Any]]) -> None:
         self._responses = list(responses)
@@ -196,6 +271,13 @@ class FakePlanner:
                 f"FakePlanner was called {number} times, but has {len(self._responses)} responses"
             )
         return parse_plan(json.dumps(self._responses[number - 1]), context.tool_names)
+
+
+def _schema_for(context: Context) -> dict[str, Any]:
+    """Return the strictest schema that is known for the context."""
+    if isinstance(context, StepContext):
+        return step_schema(context.tools, context.files, context.folders)
+    return planner_schema(context.tool_names)
 
 
 def _finite(text: str) -> float:

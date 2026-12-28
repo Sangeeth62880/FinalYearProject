@@ -120,7 +120,8 @@ class _DebugPlanner:
 
     def plan(self, context: Context) -> dict[str, Any]:
         """Return the plan of the planner inside."""
-        _print(f"----- prompt, about {context.token_count} tokens -----\n{context.prompt}\n-----")
+        kind = "prompt" if context.tool_names else "closing prompt, without tools"
+        _print(f"----- {kind}, about {context.token_count} tokens -----\n{context.prompt}\n-----")
         _print(f"dropped: {', '.join(context.dropped) or 'nothing'}")
         return self._planner.plan(context)
 

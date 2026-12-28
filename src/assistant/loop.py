@@ -63,6 +63,8 @@ TOO_LARGE = "The request does not fit in the context budget of the model."
 PATH_LEAK = "I stopped, because a real path was about to be shown to the model."
 REPEATED = "I stopped, because the model kept repeating a step that was already done."
 OUT_OF_STEPS = "I stopped after {count} steps without reaching an answer."
+# Put before a closing answer by code, as the model may claim things that no step did.
+CLOSING_NOTE = "I got stuck, so this answer may be wrong: "
 WHICH_FILE = "Which file do you mean? Please ask again with a more exact name or the full path."
 BAD_RESULT = "The result of the tool was withheld, because it was outside the allowed folders."
 
@@ -93,7 +95,10 @@ class Deps:
 
 @dataclass(frozen=True)
 class StepTrace:
-    """One planner call and what came of it. A retry with all tools has the same `step` again."""
+    """One planner call and what came of it. A retry with all tools has the same `step` again.
+
+    The closing call of a run has no `shown_tools`.
+    """
 
     step: int  # From 1. The Step with this number is missing if the run ended here.
     shown_tools: tuple[str, ...]
@@ -123,16 +128,29 @@ def run(
     max_steps: int = MAX_STEPS,
     on_step: Callable[[Step], None] | None = None,
 ) -> RunResult:
-    """Work on one request until it ends. `on_step` is called after each completed step."""
+    """Work on one request until it ends. `on_step` is called after each completed step.
+
+    A run that is out of steps, or stuck in a repeated one, ends with a final answer if the planner
+    can give one from what the steps have shown. CLOSING_NOTE comes before that answer.
+    """
     state = _Run(request, deps)
+
+    def complete(step: Step) -> None:
+        state.steps.append(step)
+        if on_step is not None:
+            on_step(step)
+
     try:
         for _ in range(max_steps):
-            state.steps.append(state.next_step())
-            if on_step is not None:
-                on_step(state.steps[-1])
-        outcome, message = "max_steps", OUT_OF_STEPS.format(count=max_steps)
-    except _Ended as end:
-        outcome, message = end.outcome, end.message
+            complete(state.next_step())
+        end = _Stuck("max_steps", OUT_OF_STEPS.format(count=max_steps))
+    except _Ended as ended:
+        end = ended
+    outcome, message = end.outcome, end.message
+    if isinstance(end, _Stuck) and (answer := state.closing_answer()) is not None:
+        outcome, message = "final", answer
+        if end.step is not None:  # Now it is not what ended the run.
+            complete(end.step)
     return RunResult(
         message=message,
         outcome=outcome,
@@ -149,6 +167,14 @@ class _Ended(Exception):
         super().__init__(outcome)
         self.outcome = outcome
         self.message = message
+
+
+class _Stuck(_Ended):
+    """An end without an answer, although there may be enough for one. `step` is what repeated."""
+
+    def __init__(self, outcome: Outcome, message: str, step: Step | None = None) -> None:
+        super().__init__(outcome, message)
+        self.step = step
 
 
 class _Run:
@@ -188,6 +214,28 @@ class _Run:
         call = ToolCall(plan["tool"], plan["args"])
         return Step(call, self._observe(self._call(call, shown_tools)))
 
+    def closing_answer(self) -> str | None:
+        """Ask once for an answer from what the steps have shown, without any tools.
+
+        Returns None if no step has succeeded, or if there is no usable answer.
+        """
+        # The note about a repeat shows nothing, and the prompt has the most room for the last step.
+        steps = [step for step in self.steps if step.observation.output != ALREADY_DONE]
+        if not any(step.observation.ok for step in steps):
+            return None
+        try:
+            plan = self._ask_planner((), steps, number=self.traces[-1].step + 1)
+        except _Ended as end:
+            logger.warning("there is no closing answer: %s", end.message)
+            return None
+        if plan["action"] != "final":
+            logger.warning("the closing call did not give an answer")
+            self._trace(plan=None)
+            return None
+        if plan["message"] == PLANNER_ERROR:
+            return None
+        return CLOSING_NOTE + self.aliases.expand(plan["message"])
+
     # Planning
 
     def _plan(self) -> tuple[dict[str, Any], tuple[str, ...]]:
@@ -196,19 +244,23 @@ class _Run:
         tools = every_tool
         if self.deps.tool_mode != "all_tools":
             tools = select_tools(self.request, every_tool)
-        plan = self._ask_planner(tools)
+        number = len(self.steps) + 1
+        plan = self._ask_planner(tools, self.steps, number)
         if plan["action"] == "need_more_tools" and len(tools) < len(every_tool):
             self.fallbacks += 1
             tools = every_tool
-            plan = self._ask_planner(tools)
+            plan = self._ask_planner(tools, self.steps, number)
         if plan["action"] == "need_more_tools":
             raise _Ended("final", NO_TOOL_FITS)
         return plan, tuple(tool.name for tool in tools)
 
-    def _ask_planner(self, tools: Sequence[ToolSpec]) -> dict[str, Any]:
-        context = self._context(tools)
+    def _ask_planner(
+        self, tools: Sequence[ToolSpec], steps: Sequence[Step], number: int
+    ) -> dict[str, Any]:
+        """Return the plan for step `number`, from a prompt with `tools` and `steps`."""
+        context = self._context(tools, steps)
         self.traces.append(StepTrace(
-            step=len(self.steps) + 1,
+            step=number,
             shown_tools=context.tool_names,
             shown_files=tuple(
                 path for path in self.aliases.shown_in(context.prompt)
@@ -230,10 +282,10 @@ class _Run:
         self._trace(plan=plan)
         return plan
 
-    def _context(self, tools: Sequence[ToolSpec]) -> Context:
+    def _context(self, tools: Sequence[ToolSpec], steps: Sequence[Step]) -> Context:
         try:
             return build_context(
-                self.request, tools, self.aliases, self.candidates, self.memories, self.steps
+                self.request, tools, self.aliases, self.candidates, self.memories, steps
             )
         except ContextBudgetError as exc:
             logger.warning("%s", exc)
@@ -261,7 +313,7 @@ class _Run:
             return ToolResult(ok=False, output=reason)
         self._ask_if_ambiguous(call)
         if call in self.done:
-            return self._already_done(call)
+            return self._already_done(call, labelled)
         result = execute(call, self.deps.registry)
         self._trace(executed=True)
         if result.ok:
@@ -297,9 +349,9 @@ class _Run:
         if result.ok and not result.truncated:
             self._single_out({_real(path) for path in result.paths})
 
-    def _already_done(self, call: ToolCall) -> ToolResult:
+    def _already_done(self, call: ToolCall, labelled: ToolCall) -> ToolResult:
         if call in self.repeated:
-            raise _Ended("error", REPEATED)
+            raise _Stuck("error", REPEATED, Step(labelled, Observation(True, ALREADY_DONE)))
         self.repeated.append(call)
         return ToolResult(ok=True, output=ALREADY_DONE)
 
